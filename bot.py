@@ -329,6 +329,9 @@ class PostgresCompatConnection:
     def execute(self, sql, params=()):
         return self.connection.execute(sql.replace("?", "%s"), params)
 
+    def executemany(self, sql, params_seq):
+        return self.connection.executemany(sql.replace("?", "%s"), params_seq)
+
     def __enter__(self):
         self.connection.__enter__()
         return self
