@@ -35,6 +35,7 @@ from aiogram.types import (
 # ============================================================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DB_PATH = os.getenv("DB_PATH", "catcards.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 CURRENCY = "XTR"  # Telegram Stars
 
 START_COINS = 100
@@ -320,13 +321,72 @@ PACKS = {
 # ============================================================
 #  БАЗА ДАННЫХ
 # ============================================================
+class PostgresCompatConnection:
+    """Small adapter so the existing game queries work with Neon Postgres."""
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, params=()):
+        return self.connection.execute(sql.replace("?", "%s"), params)
+
+    def __enter__(self):
+        self.connection.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return self.connection.__exit__(exc_type, exc, tb)
+
+    def close(self):
+        self.connection.close()
+
+
 def db():
+    if DATABASE_URL:
+        import psycopg
+        from psycopg.rows import dict_row
+        return PostgresCompatConnection(
+            psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        )
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def init_db():
+    if DATABASE_URL:
+        with closing(db()) as conn, conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id BIGINT PRIMARY KEY,
+                    name TEXT,
+                    coins INTEGER NOT NULL DEFAULT 100,
+                    last_daily BIGINT NOT NULL DEFAULT 0,
+                    premium_until BIGINT NOT NULL DEFAULT 0,
+                    wins INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS cards (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL,
+                    cat_id BIGINT NOT NULL,
+                    obtained_at BIGINT NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_user ON cards(user_id)")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS custom_cats (
+                    id BIGSERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    emoji TEXT NOT NULL,
+                    rarity TEXT NOT NULL,
+                    attack INTEGER NOT NULL,
+                    file_id TEXT,
+                    created_at BIGINT NOT NULL
+                )
+            """)
+        return
+
     with closing(db()) as conn, conn:
         conn.executescript(
             """
@@ -360,10 +420,16 @@ def init_db():
 
 def get_user(uid: int, name: str) -> dict:
     with closing(db()) as conn, conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO users (user_id, name, coins) VALUES (?, ?, ?)",
-            (uid, name, START_COINS),
-        )
+        if DATABASE_URL:
+            conn.execute(
+                "INSERT INTO users (user_id, name, coins) VALUES (?, ?, ?) ON CONFLICT (user_id) DO NOTHING",
+                (uid, name, START_COINS),
+            )
+        else:
+            conn.execute(
+                "INSERT OR IGNORE INTO users (user_id, name, coins) VALUES (?, ?, ?)",
+                (uid, name, START_COINS),
+            )
         conn.execute("UPDATE users SET name = ? WHERE user_id = ?", (name, uid))
         row = conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
     return dict(row)
@@ -434,9 +500,7 @@ def fmt_time(seconds: int) -> str:
 #  КЛАВИАТУРЫ
 # ============================================================
 def btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
-    """Инлайн-кнопка. style: 'primary' синяя, 'success' зелёная, 'danger' красная."""
-    if style:
-        return InlineKeyboardButton(text=text, callback_data=data, style=style)
+    """Инлайн-кнопка. style оставлен для совместимости вызовов."""
     return InlineKeyboardButton(text=text, callback_data=data)
 
 
@@ -808,6 +872,13 @@ def load_custom_cats() -> list[Cat]:
 
 def add_custom_cat(name: str, emoji: str, rarity: str, attack: int, file_id) -> int:
     with closing(db()) as conn, conn:
+        if DATABASE_URL:
+            cur = conn.execute(
+                "INSERT INTO custom_cats (name, emoji, rarity, attack, file_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+                (name, emoji, rarity, attack, file_id, int(time.time())),
+            )
+            return CUSTOM_ID_OFFSET + cur.fetchone()["id"]
         cur = conn.execute(
             "INSERT INTO custom_cats (name, emoji, rarity, attack, file_id, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
