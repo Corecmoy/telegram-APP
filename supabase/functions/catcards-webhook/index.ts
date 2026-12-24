@@ -306,8 +306,31 @@ async function handleUpdate(u:any) {
   if(u.pre_checkout_query) return tg("answerPreCheckoutQuery",{pre_checkout_query_id:u.pre_checkout_query.id,ok:true});
 }
 Deno.serve(async (req:Request) => {
+  const url = new URL(req.url);
+  if(req.method==="GET" && url.searchParams.get("setup")==="1") {
+    const html = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CatCards setup</title><body style="font:16px system-ui;max-width:560px;margin:40px auto;padding:0 16px;background:#111;color:#eee"><h2>🐾 CatCards — подключение Telegram</h2><p>Сначала добавь в Supabase Secrets переменные <b>BOT_TOKEN</b> и <b>WEBHOOK_SECRET</b>. Затем введи здесь то же значение WEBHOOK_SECRET.</p><input id="s" type="password" placeholder="WEBHOOK_SECRET" style="box-sizing:border-box;width:100%;padding:14px;margin:10px 0;background:#222;color:white;border:1px solid #555;border-radius:8px"><button id="b" style="padding:12px 18px;border:0;border-radius:8px">Зарегистрировать webhook</button><pre id="o" style="white-space:pre-wrap"></pre><script>document.getElementById('b').onclick=async()=>{const out=document.getElementById('o');out.textContent='Подключаю…';try{const r=await fetch(location.pathname+'?register=1',{method:'POST',headers:{'x-setup-secret':document.getElementById('s').value}});const t=await r.text();out.textContent=t;if(r.ok)out.textContent='Готово! Webhook зарегистрирован. Открой Telegram и отправь боту /start.';}catch(e){out.textContent=String(e)}};</script></body></html>`;
+    return new Response(html,{headers:{"content-type":"text/html; charset=utf-8"}});
+  }
   if(req.method==="GET") return new Response(JSON.stringify({ok:true,service:"catcards-webhook",configured:!!BOT_TOKEN&&!!WEBHOOK_SECRET}),{headers:{"content-type":"application/json"}});
   if(req.method!=="POST") return new Response("Method Not Allowed",{status:405});
+  if(url.searchParams.get("register")==="1") {
+    if(!BOT_TOKEN||!WEBHOOK_SECRET||!SUPABASE_SECRET) return new Response("Сначала добавь BOT_TOKEN и WEBHOOK_SECRET в Supabase Secrets",{status:503});
+    if(req.headers.get("x-setup-secret")!==WEBHOOK_SECRET) return new Response("Неверный WEBHOOK_SECRET",{status:403});
+    try {
+      const endpoint=url.origin+url.pathname;
+      await tg("setWebhook",{url:endpoint,secret_token:WEBHOOK_SECRET,allowed_updates:["message","callback_query","pre_checkout_query"],drop_pending_updates:false});
+      await tg("setMyCommands",{commands:[
+        {command:"start",description:"Начать игру"},{command:"daily",description:"Котик дня"},
+        {command:"collection",description:"Моя коллекция"},{command:"duel",description:"Дуэль с соперником"},
+        {command:"shop",description:"Магазин паков"},{command:"premium",description:"Подписка Premium"},
+        {command:"profile",description:"Профиль"},{command:"top",description:"Топ игроков"},
+        {command:"terms",description:"Пользовательское соглашение"},{command:"help",description:"Справка по командам"}
+      ]});
+      await tg("setMyShortDescription",{short_description:"🐾 Карточные котики, дуэли и паки за ⭐ Telegram Stars"});
+      await tg("setMyDescription",{description:"🐾 CatCards — коллекционная игра с котиками!\n\n🎁 /daily — бесплатный котик каждые 24 часа\n⚔️ /duel — дуэли с котами соперников\n🛒 /shop — паки с редкими котиками за Telegram Stars\n⭐ /premium — меньше кулдаун и бонусы\n\nНажми /start, чтобы начать!"});
+      return new Response(JSON.stringify({ok:true,webhook:endpoint}),{headers:{"content-type":"application/json"}});
+    } catch(e) { console.error("Webhook registration failed",e); return new Response("Не удалось зарегистрировать webhook",{status:502}); }
+  }
   if(!BOT_TOKEN||!WEBHOOK_SECRET||!SUPABASE_SECRET) return new Response("Bot secrets are not configured",{status:503});
   if(req.headers.get("x-telegram-bot-api-secret-token")!==WEBHOOK_SECRET) return new Response("Forbidden",{status:403});
   try {
