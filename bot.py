@@ -1,1 +1,964 @@
-from pathlib import Path
+"""
+🐾 CatCards — карточный Telegram-бот с котиками
+Стек: Python 3.10+, aiogram 3.x, SQLite, оплата Telegram Stars (XTR)
+
+Запуск:
+    export BOT_TOKEN="123456:ABC..."
+    python bot.py
+"""
+
+import logging
+import os
+import random
+import re
+import sqlite3
+import time
+from collections import namedtuple
+from contextlib import closing
+
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram.types import (
+    BotCommand,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LabeledPrice,
+    Message,
+    PreCheckoutQuery,
+)
+
+# ============================================================
+#  НАСТРОЙКИ
+# ============================================================
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+DB_PATH = os.getenv("DB_PATH", "catcards.db")
+CURRENCY = "XTR"  # Telegram Stars
+
+START_COINS = 100
+DAILY_COOLDOWN = 24 * 3600
+PREMIUM_DAILY_COOLDOWN = 6 * 3600
+PREMIUM_DAYS = 30
+PREMIUM_STARS = 100
+DUEL_REWARD_RATIO = 0.5  # награда = атака противника * коэффициент
+# Telegram ID админов через запятую, например: ADMIN_IDS=123456789,987654321
+ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
+
+SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@your_support")
+
+SHORT_DESCRIPTION = "🐾 Карточные котики, дуэли и паки за ⭐ Telegram Stars"
+DESCRIPTION = (
+    "🐾 CatCards — коллекционная игра с котиками!\n\n"
+    "🎁 /daily — бесплатный котик каждые 24 часа\n"
+    "⚔️ /duel — дуэли с котами соперников\n"
+    "🛒 /shop — паки с редкими котиками за Telegram Stars\n"
+    "⭐ /premium — меньше кулдаун и бонусы\n\n"
+    "Нажми /start, чтобы начать!"
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+log = logging.getLogger("catcards")
+router = Router(name="catcards")
+
+
+# ============================================================
+#  КАТАЛОГ КОТИКОВ И РЕДКОСТЕЙ
+# ============================================================
+RARITIES = {
+    "common":    {"name": "Обычный",     "emoji": "⚪", "weight": 60},
+    "rare":      {"name": "Редкий",      "emoji": "🔵", "weight": 28},
+    "epic":      {"name": "Эпический",   "emoji": "🟣", "weight": 9},
+    "legendary": {"name": "Легендарный", "emoji": "🟡", "weight": 3},
+}
+RARITY_ORDER = list(RARITIES)
+
+Cat = namedtuple("Cat", "id name emoji rarity attack file_id", defaults=(None,))
+
+BASE_CATS = [
+    Cat(1,  "Мурзик",         "🐱", "common",    9),
+    Cat(2,  "Барсик",         "🐈", "common",   11),
+    Cat(3,  "Пушок",          "😺", "common",    8),
+    Cat(4,  "Снежок",         "😸", "common",   10),
+    Cat(5,  "Рыжик",          "🐯", "rare",     18),
+    Cat(6,  "Чернильница",    "😼", "rare",     20),
+    Cat(7,  "Сэр Бублик",     "😹", "rare",     16),
+    Cat(8,  "Мадам Шанель",   "😻", "epic",     30),
+    Cat(9,  "Гром",           "😾", "epic",     34),
+    Cat(10, "Кот-Император",  "🦁", "legendary", 52),
+    Cat(11, "Космокот",       "🚀", "legendary", 58),
+]
+# ---------- Мемные котики (150 шт.) ----------
+# Формат строки: название|эмодзи|редкость. id и атака считаются автоматически.
+_MEME_RAW = """
+Кот-капуста|🥬|common
+Кот-сосиска|🌭|common
+Кот в коробке|📦|common
+Кот-блинчик|🥞|common
+Кот-тостер|🍞|common
+Кот-пицца|🍕|common
+Кот-носок|🧦|common
+Кот-подушка|🛏️|common
+Кот-лужа|💧|common
+Ленивый кот|😴|common
+Кот-багет|🥖|common
+Кот-пончик|🍩|common
+Кот-капучино|☕|common
+Кот-бургер|🍔|common
+Кот-клубок|🧶|common
+Кот-бублик|🥯|common
+Кот-тапок|🩴|common
+Кот-огурец|🥒|common
+Кот-рулетик|🌯|common
+Кот-зонт|☂️|common
+Кот-арбуз|🍉|common
+Кот-банан|🍌|common
+Кот-лимон|🍋|common
+Кот-вафля|🧇|common
+Кот-мармелад|🍬|common
+Кот-сыр|🧀|common
+Кот-картошка|🥔|common
+Кот-морковка|🥕|common
+Кот-попкорн|🍿|common
+Кот-блюдце|🫖|common
+Кот-ковёр|🧺|common
+Кот-диван|🛋️|common
+Кот-будильник|⏰|common
+Кот-чайник|🍵|common
+Кот-кепка|🧢|common
+Кот-шарф|🧣|common
+Кот-варежка|🧤|common
+Кот-ботинок|👢|common
+Кот-зеркало|🪞|common
+Кот-книга|📚|common
+Кот-очки|👓|common
+Кот-гитара|🎸|common
+Кот-барабан|🥁|common
+Кот-пингвин|🐧|common
+Кот-бабочка|🦋|common
+Кот-шляпа|🎩|common
+Кот-шоколадка|🍫|common
+Кот-леденец|🍭|common
+Кот-печенька|🍪|common
+Кот-гриб|🍄|common
+Кот-ёжик|🦔|common
+Кот-мышь|🐭|common
+Кот-утка|🦆|common
+Кот-лягушка|🐸|common
+Кот-рыбка|🐟|common
+Кот-овощ|🥦|common
+Кот-мороженое|🍦|common
+Кот-клюква|🍒|common
+Кот-кактус|🌵|common
+Кот-ромашка|🌼|common
+Кот-облачко|☁️|common
+Кот-снежинка|❄️|common
+Кот-листик|🍃|common
+Кот-жук|🐞|common
+Кот-улитка|🐌|common
+Кот-ёлочка|🎄|common
+Кот-тыква|🎃|common
+Кот-сова|🦉|common
+Кот-пират|🏴|common
+Кот-ковбой|🤠|common
+Кот-почтальон|✉️|common
+Кот-дворник|🧹|common
+Кот-доктор|💉|common
+Кот-часовщик|⌚|common
+Кот-пожарный|🚒|common
+Кот-таксист|🚕|common
+Кот-поезд|🚂|common
+Кот-самолётик|🛩️|common
+Кот-вертолёт|🚁|common
+Кот-воздушный шар|🎈|common
+Нян-кот|🌈|rare
+Угрюмый кот|😾|rare
+Кот с клавиатурой|⌨️|rare
+Кот-бонго|🥁|rare
+Длинный кот|📏|rare
+Кот-сэндвич|🥪|rare
+Пушин|🩷|rare
+Мару|🛁|rare
+Кот-джорты|🩳|rare
+Кот-наушники|🎧|rare
+Кот-рок-звезда|🎤|rare
+Кот-хакер|💻|rare
+Кот-детектив|🕵️|rare
+Кот-повар|🍳|rare
+Кот-музыкант|🎷|rare
+Кот-художник|🎨|rare
+Кот-учёный|🔬|rare
+Кот-волшебник|🪄|rare
+Кот-ниндзя|🥷|rare
+Кот-капитан|⚓|rare
+Кот-аристократ|🎩|rare
+Кот-гонщик|🏎️|rare
+Кот-футболист|⚽|rare
+Кот-боксёр|🥊|rare
+Кот-йог|🧘|rare
+Кот-стример|📺|rare
+Кот-скейтер|🛹|rare
+Кот-сёрфер|🏄|rare
+Кот-лыжник|⛷️|rare
+Кот-рыбак|🎣|rare
+Кот-садовник|🌻|rare
+Кот-фермер|🌾|rare
+Кот-иллюзионист|🎴|rare
+Кот-мим|🎭|rare
+Кот-вампир|🧛|rare
+Кот-призрак|👻|rare
+Кот-феникс|🔥|rare
+Кот-ледокол|🧊|rare
+Кот-зомби|🧟|rare
+Кот-самурай|🗡️|rare
+Кот-дракон|🐉|epic
+Кот-единорог|🦄|epic
+Кот-русалка|🧜|epic
+Кот-грифон|🦅|epic
+Кот-сфинкс|🏺|epic
+Кот-чародей|🔮|epic
+Кот-маг|🧙|epic
+Кот-адмирал|🚢|epic
+Кот-генерал|🎖️|epic
+Кот-гладиатор|🏛️|epic
+Кот-викинг|🪓|epic
+Кот-рыцарь|🛡️|epic
+Кот-пилот|✈️|epic
+Кот-дирижёр|🎼|epic
+Кот-поэт|📜|epic
+Кот-мыслитель|🧠|epic
+Кот-гуру|🕉️|epic
+Кот-шаман|🪶|epic
+Кот-громовержец|⚡|epic
+Кот-робот|🤖|epic
+Кот-инопланетянин|👽|epic
+Кот-шеф-повар|🍽️|epic
+Кот-Владыка|👑|legendary
+Кот-Бог Мяу|☀️|legendary
+Кот-Титан|🌋|legendary
+Кот-Вселенная|🌌|legendary
+Кот-Тьма|🌑|legendary
+Кот-Свет|✨|legendary
+Кот-Время|⏳|legendary
+Кот-Вечность|♾️|legendary
+Леди Нян|🌈|rare
+Мисс Пушинка|🩷|rare
+Принцесса Мяу|👸|epic
+Мадам Кексик|🧁|rare
+Кошка-лапка|🐾|common
+Мисс Шерсть|🎀|rare
+Баронесса Мурка|🏰|epic
+Королева Усов|👑|legendary
+Тётушка Мурлыка|🌺|rare
+Мисс Тапочка|👠|common
+Фрекен Мяу|🍰|rare
+Дива Бублик|🎤|rare
+Кошка-модница|👗|rare
+Мисс Зевота|🥱|common
+Сеньорита Мяу|💃|rare
+Леди Мокко|🧋|common
+Мисс Клубок|🧵|common
+Герцогиня Мурка|🦢|epic
+Кошка-поэтесса|✍️|rare
+Мисс Сосиска|🌭|common
+Госпожа Лужа|🌧️|common
+Леди Ленивица|🛌|common
+Мадам Мармеладка|🍮|rare
+Мисс Вафелька|🧇|common
+Королева Мурлыка|💎|legendary
+"""
+
+ATTACK_RANGE = {
+    "common": (5, 13),
+    "rare": (14, 24),
+    "epic": (26, 38),
+    "legendary": (45, 62),
+}
+
+
+def _build_meme_cats(start_id: int = 12) -> list[Cat]:
+    cats = []
+    lines = [ln for ln in _MEME_RAW.strip().splitlines() if ln.strip()]
+    for i, line in enumerate(lines):
+        name, emoji, rarity = (part.strip() for part in line.split("|"))
+        lo, hi = ATTACK_RANGE[rarity]
+        attack = lo + (i * 37) % (hi - lo + 1)  # детерминированный разброс
+        cats.append(Cat(start_id + i, name, emoji, rarity, attack))
+    return cats
+
+
+CATS = BASE_CATS + _build_meme_cats()
+CAT_BY_ID = {c.id: c for c in CATS}
+
+
+def refresh_catalog() -> None:
+    """Пересобирает каталог: базовые + мемные + добавленные админом (из БД)."""
+    global CATS, CAT_BY_ID
+    CATS = BASE_CATS + _build_meme_cats() + load_custom_cats()
+    CAT_BY_ID = {c.id: c for c in CATS}
+
+PACKS = {
+    "basic": {
+        "title": "📦 Базовый пак", "stars": 50, "count": 3, "min": "common",
+        "desc": "3 случайных котика из всех редкостей",
+    },
+    "rare": {
+        "title": "💎 Редкий пак", "stars": 150, "count": 3, "min": "rare",
+        "desc": "3 котика, минимум редкие",
+    },
+    "epic": {
+        "title": "👑 Королевский пак", "stars": 400, "count": 4, "min": "epic",
+        "desc": "4 котика, минимум эпические",
+    },
+}
+
+
+# ============================================================
+#  БАЗА ДАННЫХ
+# ============================================================
+def db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with closing(db()) as conn, conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                user_id       INTEGER PRIMARY KEY,
+                name          TEXT,
+                coins         INTEGER NOT NULL DEFAULT 100,
+                last_daily    INTEGER NOT NULL DEFAULT 0,
+                premium_until INTEGER NOT NULL DEFAULT 0,
+                wins          INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS cards (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id     INTEGER NOT NULL,
+                cat_id      INTEGER NOT NULL,
+                obtained_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_cards_user ON cards(user_id);
+            CREATE TABLE IF NOT EXISTS custom_cats (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                name       TEXT NOT NULL,
+                emoji      TEXT NOT NULL,
+                rarity     TEXT NOT NULL,
+                attack     INTEGER NOT NULL,
+                file_id    TEXT,
+                created_at INTEGER NOT NULL
+            );
+            """
+        )
+
+
+def get_user(uid: int, name: str) -> dict:
+    with closing(db()) as conn, conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO users (user_id, name, coins) VALUES (?, ?, ?)",
+            (uid, name, START_COINS),
+        )
+        conn.execute("UPDATE users SET name = ? WHERE user_id = ?", (name, uid))
+        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+    return dict(row)
+
+
+def update_user(uid: int, **fields) -> None:
+    cols = ", ".join(f"{k} = ?" for k in fields)
+    with closing(db()) as conn, conn:
+        conn.execute(f"UPDATE users SET {cols} WHERE user_id = ?", (*fields.values(), uid))
+
+
+def add_cards(uid: int, cat_ids: list[int]) -> None:
+    now = int(time.time())
+    with closing(db()) as conn, conn:
+        conn.executemany(
+            "INSERT INTO cards (user_id, cat_id, obtained_at) VALUES (?, ?, ?)",
+            [(uid, cid, now) for cid in cat_ids],
+        )
+
+
+def user_cards(uid: int) -> list[Cat]:
+    with closing(db()) as conn:
+        rows = conn.execute("SELECT cat_id FROM cards WHERE user_id = ?", (uid,)).fetchall()
+    cats = [CAT_BY_ID[r["cat_id"]] for r in rows if r["cat_id"] in CAT_BY_ID]
+    return sorted(cats, key=lambda c: c.attack, reverse=True)
+
+
+def top_players(limit: int = 10) -> list[dict]:
+    with closing(db()) as conn:
+        rows = conn.execute(
+            "SELECT name, wins FROM users ORDER BY wins DESC, coins DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def is_premium(user: dict) -> bool:
+    return user["premium_until"] > int(time.time())
+
+
+# ============================================================
+#  ИГРОВАЯ ЛОГИКА
+# ============================================================
+def draw_card(min_rarity: str = "common") -> Cat:
+    allowed = RARITY_ORDER[RARITY_ORDER.index(min_rarity):]
+    weights = [RARITIES[r]["weight"] for r in allowed]
+    rarity = random.choices(allowed, weights=weights, k=1)[0]
+    return random.choice([c for c in CATS if c.rarity == rarity])
+
+
+def render_card(cat: Cat) -> str:
+    r = RARITIES[cat.rarity]
+    stars = "★" * (RARITY_ORDER.index(cat.rarity) + 1)
+    return (
+        f"<b>{cat.emoji} {cat.name}</b>\n"
+        f"{r['emoji']} {r['name']}  <code>{stars}</code>\n"
+        f"⚔️ Атака: <b>{cat.attack}</b>"
+    )
+
+
+def fmt_time(seconds: int) -> str:
+    h, rem = divmod(max(seconds, 0), 3600)
+    m = rem // 60
+    return f"{h} ч {m} мин" if h else f"{m} мин"
+
+
+# ============================================================
+#  КЛАВИАТУРЫ
+# ============================================================
+def btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
+    """Инлайн-кнопка. style: 'primary' синяя, 'success' зелёная, 'danger' красная."""
+    if style:
+        return InlineKeyboardButton(text=text, callback_data=data, style=style)
+    return InlineKeyboardButton(text=text, callback_data=data)
+
+
+def main_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [btn("🎁 Котик дня", "menu:daily", "success"), btn("🃏 Коллекция", "menu:collection")],
+            [btn("⚔️ Дуэль", "menu:duel", "danger"), btn("🛒 Магазин", "menu:shop", "primary")],
+            [btn("⭐ Premium", "menu:premium", "primary"), btn("👤 Профиль", "menu:profile")],
+            [btn("🏆 Топ игроков", "menu:top"), btn("📜 Все команды", "menu:help")],
+            [btn("📄 Соглашение", "menu:terms")],
+        ]
+    )
+
+
+def shop_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [btn(f"{p['title']} — {p['stars']} ⭐", f"buy:{key}", "success")]
+        for key, p in PACKS.items()
+    ]
+    rows.append([btn(f"⭐ Premium — {PREMIUM_STARS} ⭐", "buy:premium", "success")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ============================================================
+#  ОТПРАВКА РАЗДЕЛОВ (общая логика для команд и кнопок)
+# ============================================================
+async def send_profile(msg: Message, uid: int, name: str) -> None:
+    u = get_user(uid, name)
+    cards = user_cards(uid)
+    power = sum(c.attack for c in cards)
+    premium = (
+        f"⭐ до {time.strftime('%d.%m.%Y', time.localtime(u['premium_until']))}"
+        if is_premium(u) else "нет"
+    )
+    await msg.answer(
+        f"👤 <b>{name}</b>\n\n"
+        f"💰 Монеты: <b>{u['coins']}</b>\n"
+        f"🃏 Карт: <b>{len(cards)}</b> · ⚔️ Сила: <b>{power}</b>\n"
+        f"🏆 Побед в дуэлях: <b>{u['wins']}</b>\n"
+        f"⭐ Premium: {premium}"
+    )
+
+
+async def send_daily(msg: Message, uid: int, name: str) -> None:
+    u = get_user(uid, name)
+    now = int(time.time())
+    cooldown = PREMIUM_DAILY_COOLDOWN if is_premium(u) else DAILY_COOLDOWN
+    left = u["last_daily"] + cooldown - now
+    if left > 0:
+        await msg.answer(f"⏳ Следующий котик будет через <b>{fmt_time(left)}</b>.")
+        return
+
+    cat = draw_card()
+    add_cards(uid, [cat.id])
+    update_user(uid, last_daily=now)
+    await send_card(msg, cat, "🎁 <b>Твой котик!</b>\n\n")
+
+
+async def send_collection(msg: Message, uid: int, name: str) -> None:
+    cards = user_cards(uid)
+    if not cards:
+        await msg.answer("🃏 Коллекция пуста. Забери первого котика: /daily")
+        return
+
+    lines = [
+        f"{c.emoji} {c.name} — {RARITIES[c.rarity]['emoji']} ⚔️{c.attack}"
+        for c in cards[:20]
+    ]
+    text = (
+        f"🃏 <b>Коллекция</b>\n"
+        f"Карт: {len(cards)} · Общая сила: {sum(c.attack for c in cards)}\n\n"
+        + "\n".join(lines)
+    )
+    if len(cards) > 20:
+        text += f"\n\n…и ещё {len(cards) - 20}"
+    await msg.answer(text)
+
+
+async def send_duel(msg: Message, uid: int, name: str) -> None:
+    mine = user_cards(uid)
+    if not mine:
+        await msg.answer("⚔️ Для дуэли нужен котик. Получи его через /daily")
+        return
+
+    u = get_user(uid, name)
+    me = random.choice(mine)
+    enemy = draw_card()
+
+    my_score = me.attack * random.uniform(0.8, 1.2)
+    enemy_score = enemy.attack * random.uniform(0.8, 1.2)
+
+    if my_score >= enemy_score:
+        reward = max(1, int(enemy.attack * DUEL_REWARD_RATIO))
+        update_user(uid, coins=u["coins"] + reward, wins=u["wins"] + 1)
+        result = f"🏆 <b>Победа!</b> +{reward} 💰"
+    else:
+        result = "💥 <b>Поражение.</b> Попробуй ещё раз!"
+
+    await msg.answer(
+        "⚔️ <b>Дуэль</b>\n\n"
+        f"Ты: {me.emoji} {me.name} ({me.attack})\n"
+        f"Соперник: {enemy.emoji} {enemy.name} ({enemy.attack})\n\n"
+        f"{result}"
+    )
+
+
+async def send_shop(msg: Message) -> None:
+    lines = ["🛒 <b>Магазин паков</b>", "Оплата в Telegram Stars ⭐\n"]
+    for p in PACKS.values():
+        lines.append(f"{p['title']} — <b>{p['stars']} ⭐</b>\n<i>{p['desc']}</i>")
+    await msg.answer("\n\n".join(lines), reply_markup=shop_keyboard())
+
+
+async def send_premium_info(msg: Message) -> None:
+    await msg.answer(
+        "⭐ <b>CatCards Premium</b>\n\n"
+        f"• Котик через каждые {PREMIUM_DAILY_COOLDOWN // 3600} ч вместо 24 ч\n"
+        f"• Срок: {PREMIUM_DAYS} дней\n"
+        f"• Стоимость: <b>{PREMIUM_STARS} ⭐</b>",
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[btn(f"Купить за {PREMIUM_STARS} ⭐", "buy:premium", "success")]]
+        ),
+    )
+
+
+async def send_top(msg: Message) -> None:
+    players = top_players()
+    if not players:
+        await msg.answer("🏆 Пока нет игроков.")
+        return
+    medals = ["🥇", "🥈", "🥉"]
+    lines = [
+        f"{medals[i] if i < 3 else f'{i + 1}.'} {p['name']} — {p['wins']} побед"
+        for i, p in enumerate(players)
+    ]
+    await msg.answer("🏆 <b>Топ игроков</b>\n\n" + "\n".join(lines))
+
+
+HELP_TEXT = (
+    "📜 <b>Команды CatCards</b>\n\n"
+    "🎁 /daily — котик дня\n"
+    "🃏 /collection — твоя коллекция\n"
+    "⚔️ /duel — дуэль с соперником\n"
+    "🛒 /shop — паки за ⭐\n"
+    "⭐ /premium — подписка Premium\n"
+    "👤 /profile — профиль\n"
+    "🏆 /top — топ игроков\n"
+    "📄 /terms — пользовательское соглашение\n"
+    "❓ /help — эта справка"
+)
+
+
+# ============================================================
+#  КОМАНДЫ
+# ============================================================
+TERMS_TEXT = (
+    "📄 <b>Пользовательское соглашение CatCards</b>\n"
+    "Дата вступления в силу: 24.12.2026\n\n"
+    "<b>1. Общие положения</b>\n"
+    "Используя бота, ты соглашаешься с этими условиями. Если не согласен, прекрати пользоваться ботом.\n\n"
+    "<b>2. Игровые предметы</b>\n"
+    "Котики, карточки, монеты и статистика — виртуальные предметы внутри игры. У них нет денежной стоимости, "
+    "их нельзя обменять на деньги или передать как валюту.\n\n"
+    "<b>3. Платные услуги</b>\n"
+    "Паки и подписка Premium оплачиваются в Telegram Stars через систему оплаты Telegram. "
+    "Premium действует указанный срок и продлевается только новой покупкой. "
+    "Возврат Stars регулируется правилами Telegram.\n\n"
+    "<b>4. Правила поведения</b>\n"
+    "Запрещено использовать ошибки бота, автоматизировать игру, оскорблять других игроков "
+    "и выдавать себя за администрацию.\n\n"
+    "<b>5. Персональные данные</b>\n"
+    "Бот сохраняет Telegram ID, имя в профиле и игровую статистику, чтобы работала игра.\n\n"
+    "<b>6. Изменения</b>\n"
+    "Условия и игровой баланс могут меняться. Актуальная версия доступна по команде /terms.\n\n"
+    f"<b>7. Поддержка</b>\n{SUPPORT_CONTACT}"
+)
+
+
+@router.message(Command("terms"))
+async def cmd_terms(m: Message) -> None:
+    await m.answer(TERMS_TEXT)
+
+
+@router.message(CommandStart())
+async def cmd_start(m: Message, command: CommandObject) -> None:
+    if command.args == "daily":
+        await send_daily(m, m.from_user.id, m.from_user.full_name)
+        return
+    u = get_user(m.from_user.id, m.from_user.full_name)
+    await m.answer(
+        "🐾 <b>Добро пожаловать в CatCards!</b>\n\n"
+        "Собирай котиков, сражайся в дуэлях и открывай паки.\n"
+        f"💰 Стартовый баланс: <b>{u['coins']}</b> монет.\n\n"
+        + HELP_TEXT
+        + "\n\n📄 Продолжая игру, ты принимаешь соглашение: /terms\n"
+        "Выбери действие кнопкой ниже 👇",
+        reply_markup=main_menu(),
+    )
+
+
+@router.message(Command("help"))
+async def cmd_help(m: Message) -> None:
+    await m.answer(HELP_TEXT)
+
+
+@router.message(Command("daily"))
+async def cmd_daily(m: Message) -> None:
+    if m.chat.type != "private":
+        # В группе выдать карточку нельзя: даём ссылку, которая откроет личку и заберёт бонус
+        me = await m.bot.get_me()
+        await m.reply(
+            "🎁 <b>Котик дня</b> забирается в личке с ботом.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[
+                    InlineKeyboardButton(
+                        text="🎁 Получить бонус",
+                        url=f"https://t.me/{me.username}?start=daily",
+                    )
+                ]]
+            ),
+        )
+        return
+    await send_daily(m, m.from_user.id, m.from_user.full_name)
+
+
+@router.message(Command("collection"))
+async def cmd_collection(m: Message) -> None:
+    await send_collection(m, m.from_user.id, m.from_user.full_name)
+
+
+@router.message(Command("duel"))
+async def cmd_duel(m: Message) -> None:
+    await send_duel(m, m.from_user.id, m.from_user.full_name)
+
+
+@router.message(Command("shop"))
+async def cmd_shop(m: Message) -> None:
+    await send_shop(m)
+
+
+@router.message(Command("premium"))
+async def cmd_premium(m: Message) -> None:
+    await send_premium_info(m)
+
+
+@router.message(Command("profile"))
+async def cmd_profile(m: Message) -> None:
+    await send_profile(m, m.from_user.id, m.from_user.full_name)
+
+
+@router.message(Command("top"))
+async def cmd_top(m: Message) -> None:
+    await send_top(m)
+
+
+# ============================================================
+#  КНОПКИ МЕНЮ
+# ============================================================
+@router.callback_query(F.data.startswith("menu:"))
+async def on_menu(cb: CallbackQuery) -> None:
+    action = cb.data.split(":", 1)[1]
+    uid, name = cb.from_user.id, cb.from_user.full_name
+    await cb.answer()
+    msg = cb.message
+
+    if action == "daily":
+        await send_daily(msg, uid, name)
+    elif action == "collection":
+        await send_collection(msg, uid, name)
+    elif action == "duel":
+        await send_duel(msg, uid, name)
+    elif action == "shop":
+        await send_shop(msg)
+    elif action == "premium":
+        await send_premium_info(msg)
+    elif action == "profile":
+        await send_profile(msg, uid, name)
+    elif action == "top":
+        await send_top(msg)
+    elif action == "help":
+        await msg.answer(HELP_TEXT)
+    elif action == "terms":
+        await msg.answer(TERMS_TEXT)
+
+
+# ============================================================
+#  ОПЛАТА (Telegram Stars)
+# ============================================================
+@router.callback_query(F.data.startswith("buy:"))
+async def on_buy(cb: CallbackQuery) -> None:
+    key = cb.data.split(":", 1)[1]
+
+    if key == "premium":
+        title = "⭐ CatCards Premium"
+        desc = f"Premium на {PREMIUM_DAYS} дней: котик каждые {PREMIUM_DAILY_COOLDOWN // 3600} ч"
+        stars = PREMIUM_STARS
+        payload = "premium"
+    elif key in PACKS:
+        p = PACKS[key]
+        title, desc, stars = p["title"], p["desc"], p["stars"]
+        payload = f"pack:{key}"
+    else:
+        await cb.answer("Такого товара нет", show_alert=True)
+        return
+
+    await cb.answer()
+    await cb.message.answer_invoice(
+        title=title,
+        description=desc,
+        payload=payload,
+        currency=CURRENCY,
+        prices=[LabeledPrice(label=title, amount=stars)],
+        provider_token="",  # для Stars провайдер не нужен
+    )
+
+
+@router.pre_checkout_query()
+async def on_pre_checkout(q: PreCheckoutQuery) -> None:
+    # Здесь можно проверить наличие товара; сейчас подтверждаем всё.
+    await q.answer(ok=True)
+
+
+@router.message(F.successful_payment)
+async def on_paid(m: Message) -> None:
+    payment = m.successful_payment
+    uid, name = m.from_user.id, m.from_user.full_name
+    payload = payment.invoice_payload
+    log.info("Оплата: user=%s payload=%s charge=%s", uid, payload, payment.telegram_payment_charge_id)
+
+    if payload == "premium":
+        u = get_user(uid, name)
+        now = int(time.time())
+        base = max(u["premium_until"], now)
+        update_user(uid, premium_until=base + PREMIUM_DAYS * 86400)
+        await m.answer(f"⭐ <b>Premium активирован</b> на {PREMIUM_DAYS} дней! Спасибо за поддержку 🐾")
+        return
+
+    if payload.startswith("pack:"):
+        p = PACKS.get(payload.split(":", 1)[1])
+        if not p:
+            log.error("Неизвестный пак в платеже: %s", payload)
+            return
+        cats = [draw_card(p["min"]) for _ in range(p["count"])]
+        add_cards(uid, [c.id for c in cats])
+        await m.answer("🎉 <b>Пак открыт!</b>")
+        for c in cats:
+            await send_card(m, c)
+
+
+# ============================================================
+#  ЗАПУСК
+# ============================================================
+# ============================================================
+#  КАСТОМНЫЕ КОТИКИ (добавляет админ через /addcat)
+# ============================================================
+CUSTOM_ID_OFFSET = 1000  # id добавленных котиков = 1000 + id записи в БД
+
+
+def load_custom_cats() -> list[Cat]:
+    with closing(db()) as conn:
+        rows = conn.execute("SELECT * FROM custom_cats ORDER BY id").fetchall()
+    return [
+        Cat(CUSTOM_ID_OFFSET + r["id"], r["name"], r["emoji"],
+            r["rarity"], r["attack"], r["file_id"])
+        for r in rows
+    ]
+
+
+def add_custom_cat(name: str, emoji: str, rarity: str, attack: int, file_id) -> int:
+    with closing(db()) as conn, conn:
+        cur = conn.execute(
+            "INSERT INTO custom_cats (name, emoji, rarity, attack, file_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (name, emoji, rarity, attack, file_id, int(time.time())),
+        )
+        return CUSTOM_ID_OFFSET + cur.lastrowid
+
+
+def delete_custom_cat(cat_id: int) -> bool:
+    with closing(db()) as conn, conn:
+        cur = conn.execute(
+            "DELETE FROM custom_cats WHERE id = ?", (cat_id - CUSTOM_ID_OFFSET,)
+        )
+        return cur.rowcount > 0
+
+
+async def send_card(msg: Message, cat: Cat, header: str = "") -> None:
+    """Отправляет карточку: с фото, если оно есть, иначе текстом."""
+    text = header + render_card(cat)
+    if cat.file_id:
+        await msg.answer_photo(photo=cat.file_id, caption=text)
+    else:
+        await msg.answer(text)
+
+
+# ============================================================
+#  АДМИН-КОМАНДЫ
+# ============================================================
+CAT_HELP = (
+    "🛠 <b>Как добавить котика</b>\n\n"
+    "Отправь боту <b>фото с подписью</b> (или текст без фото):\n"
+    "<code>/addcat name=Мадам Пушинка | rarity=epic | attack=30 | emoji=😻</code>\n\n"
+    "<b>Поля:</b>\n"
+    "• <code>name</code> — имя, обязательно, до 40 символов\n"
+    "• <code>rarity</code> — common / rare / epic / legendary (по умолчанию common)\n"
+    "• <code>attack</code> — атака 1–100. Если не указать, выберется случайно в диапазоне редкости\n"
+    "• <code>emoji</code> — эмодзи для карточки без фото (по умолчанию 🐱)\n\n"
+    "<b>Диапазоны атаки по умолчанию:</b>\n"
+    "common 5–13 · rare 14–24 · epic 26–38 · legendary 45–62\n\n"
+    "<b>Удалить:</b> <code>/delcat ID</code> (id показывается после добавления, удалять можно только id от 1000)"
+)
+
+
+def is_admin(uid: int) -> bool:
+    return uid in ADMIN_IDS
+
+
+def parse_cat_fields(args: str) -> dict:
+    """Разбирает 'name=... | rarity=... | attack=...' (разделители: | или перенос строки)."""
+    fields = {}
+    for part in re.split(r"[|\n]", args or ""):
+        if "=" in part:
+            key, value = part.split("=", 1)
+            fields[key.strip().lower()] = value.strip()
+    return fields
+
+
+@router.message(Command("cathelp"))
+async def cmd_cathelp(m: Message) -> None:
+    if not is_admin(m.from_user.id):
+        return
+    await m.answer(CAT_HELP)
+
+
+@router.message(Command("addcat"))
+async def cmd_addcat(m: Message, command: CommandObject) -> None:
+    if not is_admin(m.from_user.id):
+        return
+
+    f = parse_cat_fields(command.args)
+
+    name = f.get("name", "")
+    if not name or len(name) > 40:
+        await m.answer("❌ Нужно поле <code>name</code> (до 40 символов). Подробно: /cathelp")
+        return
+
+    rarity = f.get("rarity", "common").lower()
+    if rarity not in RARITIES:
+        await m.answer("❌ <code>rarity</code>: common / rare / epic / legendary")
+        return
+
+    lo, hi = ATTACK_RANGE[rarity]
+    if "attack" in f:
+        try:
+            attack = int(f["attack"])
+        except ValueError:
+            await m.answer("❌ <code>attack</code> должен быть целым числом от 1 до 100")
+            return
+        if not 1 <= attack <= 100:
+            await m.answer("❌ <code>attack</code> должен быть от 1 до 100")
+            return
+    else:
+        attack = random.randint(lo, hi)
+
+    emoji = f.get("emoji", "🐱")
+    file_id = m.photo[-1].file_id if m.photo else None
+
+    cat_id = add_custom_cat(name, emoji, rarity, attack, file_id)
+    refresh_catalog()
+
+    await send_card(m, CAT_BY_ID[cat_id], header=f"✅ <b>Котик добавлен</b> (id {cat_id})\n\n")
+
+
+@router.message(Command("delcat"))
+async def cmd_delcat(m: Message, command: CommandObject) -> None:
+    if not is_admin(m.from_user.id):
+        return
+    try:
+        cat_id = int((command.args or "").strip())
+    except ValueError:
+        await m.answer("Использование: <code>/delcat ID</code>")
+        return
+    if cat_id < CUSTOM_ID_OFFSET:
+        await m.answer("❌ Удалять можно только котиков, добавленных через /addcat (id от 1000).")
+        return
+    ok = delete_custom_cat(cat_id)
+    refresh_catalog()
+    await m.answer("🗑 Котик удалён." if ok else "Котик с таким id не найден.")
+
+
+async def main() -> None:
+    if not BOT_TOKEN:
+        raise SystemExit("❌ Укажи токен: export BOT_TOKEN=...")
+
+    init_db()
+    refresh_catalog()
+
+    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    dp = Dispatcher()
+    dp.include_router(router)
+
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Начать игру"),
+        BotCommand(command="daily", description="Котик дня"),
+        BotCommand(command="collection", description="Моя коллекция"),
+        BotCommand(command="duel", description="Дуэль с соперником"),
+        BotCommand(command="shop", description="Магазин паков"),
+        BotCommand(command="premium", description="Подписка Premium"),
+        BotCommand(command="profile", description="Профиль"),
+        BotCommand(command="top", description="Топ игроков"),
+        BotCommand(command="terms", description="Пользовательское соглашение"),
+        BotCommand(command="help", description="Справка по командам"),
+    ])
+    await bot.set_my_short_description(short_description=SHORT_DESCRIPTION)
+    await bot.set_my_description(description=DESCRIPTION)
+
+    log.info("CatCards запущен 🐾")
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    asyncio.run(main())
