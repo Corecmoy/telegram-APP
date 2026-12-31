@@ -47,24 +47,10 @@ async def get_runtime():
     return _bot, _dispatcher
 
 
-@app.get("/")
-async def home():
-    return {"service": "CatCards", "mode": "webhook", "ok": True}
-
-
-@app.get("/health")
-async def health():
-    return {"ok": True, "service": "CatCards"}
-
-
-@app.get("/setup")
-async def setup_webhook(key: str):
-    if not SETUP_SECRET or not hmac.compare_digest(key, SETUP_SECRET):
-        raise HTTPException(status_code=403, detail="Forbidden")
-    if not WEBHOOK_URL:
-        raise HTTPException(status_code=503, detail="WEBHOOK_URL is not configured")
-    if not WEBHOOK_SECRET:
-        raise HTTPException(status_code=503, detail="WEBHOOK_SECRET is not configured")
+async def register_telegram_webhook():
+    if not BOT_TOKEN or not WEBHOOK_URL or not WEBHOOK_SECRET:
+        print("CatCards webhook setup skipped: required environment variables are missing")
+        return
 
     bot, dp = await get_runtime()
     await bot.set_webhook(
@@ -87,6 +73,38 @@ async def setup_webhook(key: str):
     ])
     await bot.set_my_short_description(short_description=catcards.SHORT_DESCRIPTION)
     await bot.set_my_description(description=catcards.DESCRIPTION)
+    print(f"CatCards Telegram webhook registered: {WEBHOOK_URL}/webhook")
+
+
+@app.on_event("startup")
+async def startup_register_webhook():
+    try:
+        await register_telegram_webhook()
+    except Exception as exc:
+        # Keep the HTTP service available; Render logs expose the precise Telegram/API error.
+        print(f"CatCards webhook registration failed: {type(exc).__name__}: {exc}")
+
+
+@app.get("/")
+async def home():
+    return {"service": "CatCards", "mode": "webhook", "ok": True}
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True, "service": "CatCards"}
+
+
+@app.get("/setup")
+async def setup_webhook(key: str):
+    if not SETUP_SECRET or not hmac.compare_digest(key, SETUP_SECRET):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if not WEBHOOK_URL:
+        raise HTTPException(status_code=503, detail="WEBHOOK_URL is not configured")
+    if not WEBHOOK_SECRET:
+        raise HTTPException(status_code=503, detail="WEBHOOK_SECRET is not configured")
+
+    await register_telegram_webhook()
     return {"ok": True, "webhook": f"{WEBHOOK_URL}/webhook"}
 
 
