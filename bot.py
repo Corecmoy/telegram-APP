@@ -15,7 +15,7 @@ import random
 import re
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from collections import namedtuple
 from contextlib import closing
 
@@ -91,6 +91,12 @@ router = Router(name="catcards")
 # Keep only one replaceable navigation screen per chat. Rewards, invoices and
 # card drops are sent separately and are deliberately never auto-deleted here.
 SCREEN_MESSAGE_IDS: dict[int, int] = {}
+MAX_TRACKED_SCREEN_CHATS = 1000
+MEDIA_CACHE_MAX_ITEMS = 24
+MEDIA_CACHE_MAX_BYTES = 32 * 1024 * 1024
+MAINTENANCE_INTERVAL = 24 * 3600
+OWNER_ID = 5900403737
+_maintenance_task = None
 
 
 async def send_screen(msg: Message, text: str, reply_markup=None) -> Message:
@@ -103,6 +109,8 @@ async def send_screen(msg: Message, text: str, reply_markup=None) -> Message:
             log.debug("Previous screen %s was not deleted: %s", previous_id, exc)
     sent = await msg.answer(text, reply_markup=reply_markup)
     SCREEN_MESSAGE_IDS[chat_id] = sent.message_id
+    while len(SCREEN_MESSAGE_IDS) > MAX_TRACKED_SCREEN_CHATS:
+        SCREEN_MESSAGE_IDS.pop(next(iter(SCREEN_MESSAGE_IDS)))
     return sent
 
 
@@ -429,17 +437,17 @@ async def preload_card_images(bot=None) -> None:
             missing = [cat.id for cat in catalogue if not cat.file_id and cat.id not in ready]
             total = sum(1 for cat in catalogue if not cat.file_id)
             if not missing:
-                log.info("Card image cache complete: %s/%s. Background downloads stopped.", total, total)
+                log.info("Card image cache ready: %s/%s available.", total, total)
                 return
-            semaphore = asyncio.Semaphore(4)
+            batch = missing[:MEDIA_CACHE_MAX_ITEMS]
+            semaphore = asyncio.Semaphore(3)
             async def worker(cid):
                 async with semaphore:
                     return await cache_card_image(cid, session)
-            results = await asyncio.gather(*(worker(cid) for cid in missing), return_exceptions=True)
+            results = await asyncio.gather(*(worker(cid) for cid in batch), return_exceptions=True)
             loaded = sum(1 for result in results if isinstance(result, bytes))
-            log.info("Card images: %s/%s cached (+%s this pass)", total-len(missing)+loaded, total, loaded)
-            if loaded != len(missing):
-                await asyncio.sleep(60)
+            log.info("Initial image cache warmed: %s images; remaining images load on demand.", loaded)
+            return
 
 
 def start_media_preload(bot=None) -> None:
@@ -561,6 +569,12 @@ def init_db():
                     PRIMARY KEY (user_id, quest_date, quest_id)
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS bot_admins (
+                    user_id BIGINT PRIMARY KEY, role TEXT NOT NULL DEFAULT 'admin',
+                    added_at BIGINT NOT NULL, added_by BIGINT NOT NULL
+                )
+            """)
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_coin_daily BIGINT NOT NULL DEFAULT 0")
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_duel BIGINT NOT NULL DEFAULT 0")
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS xp INTEGER NOT NULL DEFAULT 0")
@@ -614,6 +628,10 @@ def init_db():
                 progress INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (user_id, quest_date, quest_id)
             );
+            CREATE TABLE IF NOT EXISTS bot_admins (
+                user_id INTEGER PRIMARY KEY, role TEXT NOT NULL DEFAULT 'admin',
+                added_at INTEGER NOT NULL, added_by INTEGER NOT NULL
+            );
             """
         )
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
@@ -625,6 +643,63 @@ def init_db():
         ):
             if column not in existing:
                 conn.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+    with closing(db()) as conn, conn:
+        conn.execute(
+            "INSERT INTO bot_admins (user_id, role, added_at, added_by) VALUES (?, 'owner', ?, ?) "
+            "ON CONFLICT (user_id) DO UPDATE SET role = 'owner'",
+            (OWNER_ID, int(time.time()), OWNER_ID),
+        )
+        for admin_id in ADMIN_IDS:
+            if admin_id != OWNER_ID:
+                conn.execute(
+                    "INSERT INTO bot_admins (user_id, role, added_at, added_by) VALUES (?, 'admin', ?, ?) "
+                    "ON CONFLICT (user_id) DO NOTHING",
+                    (admin_id, int(time.time()), OWNER_ID),
+                )
+
+
+def run_maintenance() -> dict:
+    """Prune disposable cache and expired daily quest rows; never delete player progress."""
+    cutoff = (datetime.now(timezone.utc).date() - timedelta(days=14)).isoformat()
+    with closing(db()) as conn, conn:
+        quest_cur = conn.execute("DELETE FROM quest_progress WHERE quest_date < ?", (cutoff,))
+        media_rows = conn.execute(
+            "SELECT cat_id, LENGTH(image_data) AS size FROM card_media "
+            "WHERE image_data IS NOT NULL AND LENGTH(image_data) > 0 "
+            "ORDER BY downloaded_at DESC, cat_id DESC"
+        ).fetchall()
+        keep_ids = set()
+        kept_bytes = 0
+        for row in media_rows:
+            size = int(row["size"] or 0)
+            if len(keep_ids) < MEDIA_CACHE_MAX_ITEMS and kept_bytes + size <= MEDIA_CACHE_MAX_BYTES:
+                keep_ids.add(int(row["cat_id"]))
+                kept_bytes += size
+        removed = 0
+        for row in media_rows:
+            cat_id = int(row["cat_id"])
+            if cat_id not in keep_ids:
+                conn.execute("UPDATE card_media SET image_data = ? WHERE cat_id = ?", (b"", cat_id))
+                removed += 1
+    return {"old_quest_rows_removed": max(0, quest_cur.rowcount or 0),
+            "media_blobs_evicted": removed, "media_cache_items": len(keep_ids),
+            "media_cache_bytes": kept_bytes}
+
+
+async def maintenance_loop() -> None:
+    while True:
+        try:
+            stats = await asyncio.to_thread(run_maintenance)
+            log.info("Scheduled maintenance complete: %s", stats)
+        except Exception:
+            log.exception("Scheduled maintenance failed")
+        await asyncio.sleep(MAINTENANCE_INTERVAL)
+
+
+def start_maintenance() -> None:
+    global _maintenance_task
+    if _maintenance_task is None or _maintenance_task.done():
+        _maintenance_task = asyncio.create_task(maintenance_loop())
 
 
 def get_user(uid: int, name: str) -> dict:
