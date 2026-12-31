@@ -75,6 +75,7 @@ async def register_telegram_webhook():
     await bot.set_my_short_description(short_description=catcards.SHORT_DESCRIPTION)
     await bot.set_my_description(description=catcards.DESCRIPTION)
     print(f"Котопридурки Telegram webhook registered: {WEBHOOK_URL}/webhook")
+    catcards.start_media_preload(bot)
 
 
 @app.on_event("startup")
