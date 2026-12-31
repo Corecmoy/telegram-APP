@@ -875,7 +875,7 @@ async def send_daily(msg: Message, uid: int, name: str) -> None:
     progress_quest(uid, "daily_cat")
     progress_quest(uid, "collection")
     level, xp = add_xp(uid, 15)
-    await send_card(msg, cat, f"🎁 <b>Твой котик!</b>\n✨ +15 XP · Уровень {level}\n\n")
+    await send_card(msg, cat, f"🎁 <b>Твой котик!</b>\n✨ +15 XP · Уровень {level}\n\n", reply_markup=back_keyboard())
 
 
 async def send_collection(msg: Message, uid: int, name: str) -> None:
@@ -983,7 +983,7 @@ async def send_top(msg: Message) -> None:
         f"{medals[i] if i < 3 else f'{i + 1}.'} {p['name']} — {p['wins']} побед"
         for i, p in enumerate(players)
     ]
-    await msg.answer("🏆 <b>Топ игроков</b>\n\n" + "\n".join(lines))
+    await msg.answer("🏆 <b>Топ игроков</b>\n\n" + "\n".join(lines), reply_markup=back_keyboard())
 
 
 HELP_TEXT = (
@@ -1030,7 +1030,7 @@ TERMS_TEXT = (
 
 @router.message(Command("terms"))
 async def cmd_terms(m: Message) -> None:
-    await m.answer(TERMS_TEXT)
+    await m.answer(TERMS_TEXT, reply_markup=back_keyboard())
 
 
 @router.message(CommandStart())
@@ -1089,7 +1089,7 @@ async def on_event_claim(cb: CallbackQuery) -> None:
 
 @router.message(Command("help"))
 async def cmd_help(m: Message) -> None:
-    await m.answer(HELP_TEXT)
+    await m.answer(HELP_TEXT, reply_markup=back_keyboard())
 
 
 @router.message(Command("daily"))
@@ -1177,9 +1177,9 @@ async def on_menu(cb: CallbackQuery) -> None:
     elif action == "top":
         await send_top(msg)
     elif action == "help":
-        await msg.answer(HELP_TEXT)
+        await msg.answer(HELP_TEXT, reply_markup=back_keyboard())
     elif action == "terms":
-        await msg.answer(TERMS_TEXT)
+        await msg.answer(TERMS_TEXT, reply_markup=back_keyboard())
     elif action == "events":
         await send_event_info(msg, uid, name)
     elif action == "bonus":
@@ -1431,22 +1431,23 @@ def delete_custom_cat(cat_id: int) -> bool:
         return cur.rowcount > 0
 
 
-async def send_card(msg: Message, cat: Cat, header: str = "") -> None:
+async def send_card(msg: Message, cat: Cat, header: str = "", reply_markup=None) -> None:
     """Отправляет карточку с фото из кэша; при отсутствии пробует загрузить."""
     text = header + render_card(cat)
     if cat.file_id:
-        await msg.answer_photo(photo=cat.file_id, caption=text)
+        await msg.answer_photo(photo=cat.file_id, caption=text, reply_markup=reply_markup)
         return
     image_data = await cache_card_image(cat.id)
     with closing(db()) as conn:
         media_row = conn.execute("SELECT file_id FROM card_media WHERE cat_id = ?", (cat.id,)).fetchone()
     if media_row and media_row["file_id"]:
-        await msg.answer_photo(photo=media_row["file_id"], caption=text)
+        await msg.answer_photo(photo=media_row["file_id"], caption=text, reply_markup=reply_markup)
         return
     if image_data:
         sent = await msg.answer_photo(
             photo=BufferedInputFile(image_data, filename=f"cat_{cat.id}.jpg"),
             caption=text,
+            reply_markup=reply_markup,
         )
         try:
             file_id = sent.photo[-1].file_id
@@ -1455,7 +1456,7 @@ async def send_card(msg: Message, cat: Cat, header: str = "") -> None:
         except Exception as exc:
             log.warning("Could not save Telegram file_id for card %s: %s", cat.id, exc)
         return
-    await msg.answer(text)
+    await msg.answer(text, reply_markup=reply_markup)
 
 
 # ============================================================
@@ -1580,7 +1581,8 @@ async def send_event_info(msg: Message, uid: int, name: str) -> None:
     event = active_seasonal_event()
     if not event:
         await msg.answer("🎉 <b>Сезонные события</b>\n\nСейчас между праздниками. "
-                         "🎃 Хеллоуин включается 20 октября, 🎄 Новый год — 20 декабря.")
+                         "🎃 Хеллоуин включается 20 октября, 🎄 Новый год — 20 декабря.",
+                         reply_markup=back_keyboard())
         return
     get_user(uid, name)
     claimed = has_claimed_event(uid, event["id"])
@@ -1588,10 +1590,11 @@ async def send_event_info(msg: Message, uid: int, name: str) -> None:
             f"📅 Период: {event['dates']}\n\n"
             f"🎁 Награда: <b>{event['coins']} монет</b> + карточка редкости не ниже редкой.\n\n"
             + ("✅ Награда уже получена." if claimed else "Нажми кнопку ниже, чтобы забрать подарок!"))
-    keyboard = None if claimed else InlineKeyboardMarkup(
-        inline_keyboard=[[btn("🎁 Забрать праздничную награду", "event:claim", "success")]]
-    )
-    await msg.answer(body, reply_markup=keyboard)
+    rows = []
+    if not claimed:
+        rows.append([btn("🎁 Забрать праздничную награду", "event:claim", "success")])
+    rows.append([btn("🏠 Главное меню", "menu:home", "primary")])
+    await msg.answer(body, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
 async def main() -> None:
