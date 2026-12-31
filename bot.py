@@ -736,9 +736,15 @@ def fmt_time(seconds: int) -> str:
 #  КЛАВИАТУРЫ
 # ============================================================
 def btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
-    """Единый стиль для всех inline-кнопок; цвет можно переопределить для действия."""
-    resolved_style = style or "primary"
-    return InlineKeyboardButton(text=text, callback_data=data, style=resolved_style)
+    """Создаёт кнопку с семантическим цветом Telegram Bot API."""
+    if style is None:
+        if data.startswith(("buy:", "quest:claim", "event:claim")):
+            style = "success"
+        elif data.startswith(("admin:delete", "admin:ban", "admin:remove")):
+            style = "danger"
+        elif data == "menu:home":
+            style = "primary"
+    return InlineKeyboardButton(text=text, callback_data=data, style=style)
 
 
 def back_keyboard() -> InlineKeyboardMarkup:
@@ -748,10 +754,10 @@ def back_keyboard() -> InlineKeyboardMarkup:
 def main_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [btn("🎁 Котик дня", "menu:daily", "success"), btn("💰 Ежедневный бонус", "menu:bonus", "success")],
-        [btn("🃏 Коллекция", "menu:collection", "primary"), btn("⚔️ Дуэль", "menu:duel", "danger")],
+        [btn("🃏 Коллекция", "menu:collection", "primary"), btn("⚔️ Дуэль", "menu:duel", "primary")],
         [btn("📋 Задания", "menu:quests", "success"), btn("🛒 Магазин", "menu:shop", "primary")],
         [btn("👤 Профиль", "menu:profile"), btn("🏆 Рейтинг", "menu:top")],
-        [btn("⭐ Premium", "menu:premium", "primary"), btn("🎉 События", "menu:events")],
+        [btn("⭐ Premium", "menu:premium", "success"), btn("🎉 События", "menu:events", "success")],
         [btn("📜 Помощь", "menu:help"), btn("📄 Правила", "menu:terms")],
     ])
 
@@ -762,8 +768,8 @@ def shop_keyboard() -> InlineKeyboardMarkup:
         for key, p in PACKS.items()
     ]
     rows.extend([
-        [btn(f"🐾 Стартовый пак — {COIN_PACKS['coins_basic']['cost']} 💰", "buy:coins_basic", "primary")],
-        [btn(f"💎 Редкий пак — {COIN_PACKS['coins_rare']['cost']} 💰", "buy:coins_rare", "primary")],
+        [btn(f"🐾 Стартовый пак — {COIN_PACKS['coins_basic']['cost']} 💰", "buy:coins_basic", "success")],
+        [btn(f"💎 Редкий пак — {COIN_PACKS['coins_rare']['cost']} 💰", "buy:coins_rare", "success")],
         [btn(f"⭐ Premium — {PREMIUM_STARS} ⭐", "buy:premium", "success")],
         [btn("🏠 Главное меню", "menu:home", "primary")],
     ])
