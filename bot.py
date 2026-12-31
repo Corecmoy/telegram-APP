@@ -388,6 +388,16 @@ def init_db():
                     created_at BIGINT NOT NULL
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS processed_payments (
+                    charge_id TEXT PRIMARY KEY,
+                    user_id BIGINT NOT NULL,
+                    payload TEXT NOT NULL,
+                    total_amount INTEGER NOT NULL,
+                    currency TEXT NOT NULL,
+                    created_at BIGINT NOT NULL
+                )
+            """)
         return
 
     with closing(db()) as conn, conn:
@@ -415,6 +425,14 @@ def init_db():
                 rarity     TEXT NOT NULL,
                 attack     INTEGER NOT NULL,
                 file_id    TEXT,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS processed_payments (
+                charge_id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                payload TEXT NOT NULL,
+                total_amount INTEGER NOT NULL,
+                currency TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             );
             """
@@ -548,18 +566,53 @@ async def send_profile(msg: Message, uid: int, name: str) -> None:
     )
 
 
+def claim_daily_card(uid: int, name: str, now: int, cat_id: int) -> bool:
+    """Atomically claims the daily reward and stores its card exactly once."""
+    with closing(db()) as conn, conn:
+        if DATABASE_URL:
+            conn.execute(
+                "INSERT INTO users (user_id, name, coins) VALUES (?, ?, ?) "
+                "ON CONFLICT (user_id) DO NOTHING",
+                (uid, name, START_COINS),
+            )
+        else:
+            conn.execute(
+                "INSERT OR IGNORE INTO users (user_id, name, coins) VALUES (?, ?, ?)",
+                (uid, name, START_COINS),
+            )
+        cur = conn.execute(
+            """
+            UPDATE users SET last_daily = ?
+            WHERE user_id = ? AND (
+                (premium_until > ? AND last_daily <= ?) OR
+                (premium_until <= ? AND last_daily <= ?)
+            )
+            """,
+            (
+                now, uid, now, now - PREMIUM_DAILY_COOLDOWN,
+                now, now - DAILY_COOLDOWN,
+            ),
+        )
+        if cur.rowcount != 1:
+            return False
+        conn.execute(
+            "INSERT INTO cards (user_id, cat_id, obtained_at) VALUES (?, ?, ?)",
+            (uid, cat_id, now),
+        )
+    return True
+
+
 async def send_daily(msg: Message, uid: int, name: str) -> None:
     u = get_user(uid, name)
     now = int(time.time())
-    cooldown = PREMIUM_DAILY_COOLDOWN if is_premium(u) else DAILY_COOLDOWN
-    left = u["last_daily"] + cooldown - now
-    if left > 0:
+    cat = draw_card()
+    if not claim_daily_card(uid, name, now, cat.id):
+        u = get_user(uid, name)
+        cooldown = PREMIUM_DAILY_COOLDOWN if is_premium(u) else DAILY_COOLDOWN
+        left = u["last_daily"] + cooldown - now
         await msg.answer(f"⏳ Следующий котик будет через <b>{fmt_time(left)}</b>.")
         return
 
-    cat = draw_card()
-    add_cards(uid, [cat.id])
-    update_user(uid, last_daily=now)
     await send_card(msg, cat, "🎁 <b>Твой котик!</b>\n\n")
 
 
@@ -801,11 +854,11 @@ async def on_buy(cb: CallbackQuery) -> None:
         title = "⭐ CatCards Premium"
         desc = f"Premium на {PREMIUM_DAYS} дней: котик каждые {PREMIUM_DAILY_COOLDOWN // 3600} ч"
         stars = PREMIUM_STARS
-        payload = "premium"
+        payload = f"premium:{cb.from_user.id}"
     elif key in PACKS:
         p = PACKS[key]
         title, desc, stars = p["title"], p["desc"], p["stars"]
-        payload = f"pack:{key}"
+        payload = f"pack:{key}:{cb.from_user.id}"
     else:
         await cb.answer("Такого товара нет", show_alert=True)
         return
@@ -821,9 +874,92 @@ async def on_buy(cb: CallbackQuery) -> None:
     )
 
 
+def resolve_invoice(payload: str, uid: int) -> dict | None:
+    """Validates the product and binds an invoice to the Telegram user who created it."""
+    parts = payload.split(":")
+    if len(parts) == 2 and parts[0] == "premium":
+        owner_id = parts[1]
+        product = {"kind": "premium", "stars": PREMIUM_STARS}
+    elif len(parts) == 3 and parts[0] == "pack" and parts[1] in PACKS:
+        owner_id = parts[2]
+        product = {"kind": "pack", "key": parts[1], "stars": PACKS[parts[1]]["stars"]}
+    else:
+        return None
+
+    if not owner_id.isdigit() or int(owner_id) != uid:
+        return None
+    return product
+
+
+def apply_successful_payment(
+    uid: int,
+    name: str,
+    payload: str,
+    charge_id: str,
+    total_amount: int,
+    currency: str,
+) -> tuple[str, list[Cat]]:
+    """Atomically records a Telegram Stars charge and grants its product once."""
+    product = resolve_invoice(payload, uid)
+    if product is None or currency != CURRENCY or total_amount != product["stars"]:
+        return "invalid", []
+
+    now = int(time.time())
+    cats: list[Cat] = []
+    with closing(db()) as conn, conn:
+        if DATABASE_URL:
+            conn.execute(
+                "INSERT INTO users (user_id, name, coins) VALUES (?, ?, ?) "
+                "ON CONFLICT (user_id) DO NOTHING",
+                (uid, name, START_COINS),
+            )
+        else:
+            conn.execute(
+                "INSERT OR IGNORE INTO users (user_id, name, coins) VALUES (?, ?, ?)",
+                (uid, name, START_COINS),
+            )
+
+        cur = conn.execute(
+            """
+            INSERT INTO processed_payments
+                (charge_id, user_id, payload, total_amount, currency, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (charge_id) DO NOTHING
+            """,
+            (charge_id, uid, payload, total_amount, currency, now),
+        )
+        if cur.rowcount != 1:
+            return "duplicate", []
+
+        if product["kind"] == "premium":
+            row = conn.execute(
+                "SELECT premium_until FROM users WHERE user_id = ?", (uid,)
+            ).fetchone()
+            premium_until = max(int(row["premium_until"]), now) + PREMIUM_DAYS * 86400
+            conn.execute(
+                "UPDATE users SET name = ?, premium_until = ? WHERE user_id = ?",
+                (name, premium_until, uid),
+            )
+        else:
+            pack = PACKS[product["key"]]
+            cats = [draw_card(pack["min"]) for _ in range(pack["count"])]
+            conn.executemany(
+                "INSERT INTO cards (user_id, cat_id, obtained_at) VALUES (?, ?, ?)",
+                [(uid, cat.id, now) for cat in cats],
+            )
+
+    return "applied", cats
+
+
 @router.pre_checkout_query()
 async def on_pre_checkout(q: PreCheckoutQuery) -> None:
-    # Здесь можно проверить наличие товара; сейчас подтверждаем всё.
+    product = resolve_invoice(q.invoice_payload, q.from_user.id)
+    if product is None or q.currency != CURRENCY or q.total_amount != product["stars"]:
+        await q.answer(
+            ok=False,
+            error_message="Счёт недействителен или предназначен другому пользователю.",
+        )
+        return
     await q.answer(ok=True)
 
 
@@ -832,26 +968,33 @@ async def on_paid(m: Message) -> None:
     payment = m.successful_payment
     uid, name = m.from_user.id, m.from_user.full_name
     payload = payment.invoice_payload
-    log.info("Оплата: user=%s payload=%s charge=%s", uid, payload, payment.telegram_payment_charge_id)
+    charge_id = payment.telegram_payment_charge_id
+    log.info("Оплата получена: user=%s charge=%s", uid, charge_id)
 
-    if payload == "premium":
-        u = get_user(uid, name)
-        now = int(time.time())
-        base = max(u["premium_until"], now)
-        update_user(uid, premium_until=base + PREMIUM_DAYS * 86400)
+    status, cats = apply_successful_payment(
+        uid=uid,
+        name=name,
+        payload=payload,
+        charge_id=charge_id,
+        total_amount=payment.total_amount,
+        currency=payment.currency,
+    )
+    if status == "invalid":
+        log.error("Отклонён платёж с неверными параметрами: user=%s charge=%s", uid, charge_id)
+        await m.answer("Не удалось проверить платёж. Напиши в поддержку: " + SUPPORT_CONTACT)
+        return
+    if status == "duplicate":
+        log.warning("Повторная доставка платежа проигнорирована: charge=%s", charge_id)
+        return
+
+    product = resolve_invoice(payload, uid)
+    if product and product["kind"] == "premium":
         await m.answer(f"⭐ <b>Premium активирован</b> на {PREMIUM_DAYS} дней! Спасибо за поддержку 🐾")
         return
 
-    if payload.startswith("pack:"):
-        p = PACKS.get(payload.split(":", 1)[1])
-        if not p:
-            log.error("Неизвестный пак в платеже: %s", payload)
-            return
-        cats = [draw_card(p["min"]) for _ in range(p["count"])]
-        add_cards(uid, [c.id for c in cats])
-        await m.answer("🎉 <b>Пак открыт!</b>")
-        for c in cats:
-            await send_card(m, c)
+    await m.answer("🎉 <b>Пак открыт!</b>")
+    for cat in cats:
+        await send_card(m, cat)
 
 
 # ============================================================
