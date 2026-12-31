@@ -50,7 +50,19 @@ DAILY_COOLDOWN = 24 * 3600
 PREMIUM_DAILY_COOLDOWN = 6 * 3600
 PREMIUM_DAYS = 30
 PREMIUM_STARS = 100
-DUEL_REWARD_RATIO = 0.5  # награда = атака противника * коэффициент
+DUEL_REWARD_RATIO = 0.5
+COIN_DAILY_REWARD = 100
+COIN_DAILY_COOLDOWN = 24 * 3600
+DUEL_COOLDOWN = 60 * 60
+COIN_PACKS = {
+    "coins_basic": {"title": "🐾 Стартовый котопак", "cost": 250, "count": 3, "min": "common"},
+    "coins_rare": {"title": "💎 Редкий котопак", "cost": 750, "count": 3, "min": "rare"},
+}
+QUESTS = {
+    "daily_cat": {"title": "Забрать котика дня", "target": 1, "reward": 60, "emoji": "🎁"},
+    "duel": {"title": "Победить в двух дуэлях", "target": 2, "reward": 100, "emoji": "⚔️"},
+    "collection": {"title": "Собрать пять карточек", "target": 5, "reward": 80, "emoji": "🃏"},
+}
 # Telegram ID админов через запятую, например: ADMIN_IDS=123456789,987654321
 ADMIN_IDS = {5900403737} | {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
 
@@ -499,6 +511,17 @@ def init_db():
                     PRIMARY KEY (user_id, event_id)
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS quest_progress (
+                    user_id BIGINT NOT NULL, quest_date TEXT NOT NULL, quest_id TEXT NOT NULL,
+                    progress INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (user_id, quest_date, quest_id)
+                )
+            """)
+            conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_coin_daily BIGINT NOT NULL DEFAULT 0")
+            conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_duel BIGINT NOT NULL DEFAULT 0")
+            conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS xp INTEGER NOT NULL DEFAULT 0")
+            conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1")
         return
 
     with closing(db()) as conn, conn:
@@ -543,8 +566,22 @@ def init_db():
                 claimed_at INTEGER NOT NULL,
                 PRIMARY KEY (user_id, event_id)
             );
+            CREATE TABLE IF NOT EXISTS quest_progress (
+                user_id INTEGER NOT NULL, quest_date TEXT NOT NULL, quest_id TEXT NOT NULL,
+                progress INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, quest_date, quest_id)
+            );
             """
         )
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        for column, definition in (
+            ("last_coin_daily", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_duel", "INTEGER NOT NULL DEFAULT 0"),
+            ("xp", "INTEGER NOT NULL DEFAULT 0"),
+            ("level", "INTEGER NOT NULL DEFAULT 1"),
+        ):
+            if column not in existing:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
 
 
 def get_user(uid: int, name: str) -> dict:
