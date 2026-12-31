@@ -9,6 +9,7 @@
 
 import asyncio
 import logging
+from html import escape as html_escape
 import os
 import random
 import re
@@ -797,13 +798,25 @@ async def send_profile(msg: Message, uid: int, name: str) -> None:
         f"⭐ до {time.strftime('%d.%m.%Y', time.localtime(u['premium_until']))}"
         if is_premium(u) else "нет"
     )
+    level_xp = int(u["xp"]) % 100
+    filled = min(10, level_xp // 10)
+    progress = "🟦" * filled + "⬛" * (10 - filled)
     await msg.answer(
-        f"👤 <b>{name}</b>\n━━━━━━━━━━━━━━\n"
-        f"🏅 Уровень: <b>{u['level']}</b> · Опыт: <b>{u['xp']}/{u['level'] * 100}</b> XP\n"
-        f"💰 Баланс: <b>{u['coins']}</b> монет\n"
-        f"🃏 Карточек: <b>{len(cards)}</b> · ⚔️ Сила коллекции: <b>{power}</b>\n"
-        f"🏆 Побед в дуэлях: <b>{u['wins']}</b>\n⭐ Premium: {premium}",
-        reply_markup=back_keyboard(),
+        "👤 <b>ПРОФИЛЬ ИГРОКА</b>\n"
+        f"Привет, <b>{html_escape(name)}</b>! 🐾\n\n"
+        f"🏅 <b>Уровень {u['level']}</b>\n"
+        f"<code>{progress}</code>  <b>{level_xp}/100 XP</b>\n\n"
+        "┌ <b>ТВОИ ПОКАЗАТЕЛИ</b>\n"
+        f"├ 💰 Баланс: <b>{u['coins']}</b> монет\n"
+        f"├ 🃏 Коллекция: <b>{len(cards)}</b> карт\n"
+        f"├ ⚔️ Сила коллекции: <b>{power}</b>\n"
+        f"└ 🏆 Побед: <b>{u['wins']}</b>\n\n"
+        f"⭐ Premium: <b>{premium}</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [btn("🃏 Моя коллекция", "menu:collection", "primary"), btn("🏆 Рейтинг", "menu:top")],
+            [btn("🛒 Магазин", "menu:shop", "success")],
+            [btn("🏠 Главное меню", "menu:home", "primary")],
+        ]),
     )
 
 
@@ -823,14 +836,19 @@ async def send_coin_daily(msg: Message, uid: int, name: str) -> None:
 
 
 async def send_quests(msg: Message, uid: int) -> None:
-    lines = ["📋 <b>ЕЖЕДНЕВНЫЕ ЗАДАНИЯ</b>", "Обновляются каждый день по UTC. Награда — монеты и опыт.\n"]
+    lines = ["📋 <b>ДОСКА ЗАДАНИЙ</b>", "<i>Обновление каждый день · время UTC</i>", ""]
     for key, quest in QUESTS.items():
         progress, claimed = get_quest_progress(uid, key)
-        status = "✅ Получено" if claimed else ("🎁 Можно забрать" if progress >= quest["target"] else "🔄 В процессе")
+        progress = min(progress, quest["target"])
+        filled = int(progress * 8 / max(quest["target"], 1))
+        bar = "🟩" * filled + "⬛" * (8 - filled)
+        status = "✅ Награда получена" if claimed else ("🎁 Награда доступна" if progress >= quest["target"] else "🔄 Выполняется")
         lines.append(
             f"{quest['emoji']} <b>{quest['title']}</b>\n"
-            f"Прогресс: <b>{progress}/{quest['target']}</b> · +{quest['reward']} 💰 · {status}"
+            f"<code>{bar}</code> <b>{progress}/{quest['target']}</b>\n"
+            f"💰 Награда: <b>+{quest['reward']}</b> · {status}"
         )
+    lines.append("\n<i>Выполняй задания обычной игрой — донат не требуется.</i>")
     await msg.answer("\n\n".join(lines), reply_markup=quests_keyboard(uid))
 
 
@@ -899,10 +917,12 @@ async def send_collection(msg: Message, uid: int, name: str) -> None:
         for c in cards[:25]
     ]
     text = (
-        f"🃏 <b>ТВОЯ КОЛЛЕКЦИЯ</b>\n━━━━━━━━━━━━━━\n"
-        f"Карточек: <b>{len(cards)}</b> · Сила: <b>{sum(c.attack for c in cards)}</b>\n"
-        + " · ".join(f"{RARITIES[k]['emoji']} {counts[k]}" for k in RARITIES)
-        + "\n\n" + "\n".join(lines)
+        "🃏 <b>КОЛЛЕКЦИЯ</b>\n"
+        f"<i>Всего собрано: {len(cards)} карточек</i>\n\n"
+        f"⚔️ Общая сила: <b>{sum(c.attack for c in cards)}</b>\n"
+        + "  ".join(f"{RARITIES[k]['emoji']} <b>{counts[k]}</b>" for k in RARITIES)
+        + "\n\n<b>ПОСЛЕДНИЕ НАХОДКИ</b>\n"
+        + "\n".join(lines)
     )
     if len(cards) > 25:
         text += f"\n\n…и ещё {len(cards) - 25} карточек"
@@ -955,16 +975,14 @@ async def send_duel(msg: Message, uid: int, name: str) -> None:
 
 async def send_shop(msg: Message) -> None:
     lines = [
-        "🛒 <b>МАГАЗИН КОТОПРИДУРКОВ</b>", "━━━━━━━━━━━━━━",
-        "<b>За монеты — без доната</b>",
-        "🐾 Стартовый пак: 3 карточки за 250 монет.",
-        "💎 Редкий пак: 3 карточки, минимум редкие, за 750 монет.",
+        "🛒 <b>ЛАВКА КОТИКОВ</b>",
+        "<i>Выбирай, чем пополнить коллекцию</i>",
         "",
-        "<b>Шансы выпадения</b>",
-        "📦 Базовый: 60% обычная · 28% редкая · 9% эпическая · 3% легендарная.",
-        "💎 Редкий: 70% редкая · 22,5% эпическая · 7,5% легендарная.",
-        "👑 Королевский: 75% эпическая · 25% легендарная.",
-        "", "<b>За Telegram Stars</b>",
+        "💰 <b>ЗА ИГРОВЫЕ МОНЕТЫ</b>",
+        "🐾 Стартовый пак — 3 случайные карточки · <b>250 💰</b>",
+        "💎 Редкий пак — 3 карточки, минимум редкие · <b>750 💰</b>",
+        "",
+        "⭐ <b>ЗА TELEGRAM STARS</b>",
     ]
     for p in PACKS.values():
         lines.append(f"{p['title']} — <b>{p['stars']} ⭐</b>\n<i>{p['desc']}</i>")
@@ -1056,13 +1074,17 @@ async def cmd_start(m: Message, command: CommandObject) -> None:
     current_event = active_seasonal_event()
     event_notice = f"\n\n🎉 Сейчас проходит: <b>{current_event['title']}</b>! Загляни в «Сезонные события» за подарком." if current_event else ""
     await m.answer(
-        "🐾 <b>Добро пожаловать в Котопридурки!</b>\n\n"
-        "Собирай котиков, сражайся в дуэлях и открывай паки.\n"
-        f"💰 Стартовый баланс: <b>{u['coins']}</b> монет."
-        + event_notice + "\n\n"
-        + HELP_TEXT
-        + "\n\n📄 Продолжая игру, ты принимаешь соглашение: /terms\n"
-        "Выбери действие кнопкой ниже 👇",
+        "🐾 <b>КОТОПРИДУРКИ</b>\n"
+        "<i>Твоя коллекция. Твои правила. Твои коты.</i>\n\n"
+        "Собирай необычных котиков, прокачивай уровень, "
+        "выполняй задания и сражайся за награды.\n\n"
+        f"💰 Твой баланс: <b>{u['coins']}</b> монет."
+        + event_notice
+        + "\n\n<b>С чего начнём?</b>\n"
+        "🎁 Забери ежедневную карточку\n"
+        "📋 Проверь задания\n"
+        "🃏 Загляни в коллекцию\n\n"
+        "📄 <i>Правила игры: /terms</i>",
         reply_markup=main_menu(),
     )
 
