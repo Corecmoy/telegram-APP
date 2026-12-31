@@ -432,7 +432,7 @@ async def preload_card_images(bot=None) -> None:
         while True:
             catalogue = list(CATS)
             with closing(db()) as conn:
-                rows = conn.execute("SELECT cat_id FROM card_media WHERE image_data IS NOT NULL").fetchall()
+                rows = conn.execute("SELECT cat_id FROM card_media WHERE image_data IS NOT NULL AND LENGTH(image_data) > 0").fetchall()
             ready = {int(row["cat_id"]) for row in rows}
             missing = [cat.id for cat in catalogue if not cat.file_id and cat.id not in ready]
             total = sum(1 for cat in catalogue if not cat.file_id)
