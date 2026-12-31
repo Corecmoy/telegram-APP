@@ -387,6 +387,12 @@ REAL_MEME_CATS = [
     Cat(2020, "Serious Cat — деловой портрет", "🧐", "rare", 24),
     Cat(2021, "Serious Cat — крупный план", "💼", "epic", 40),
     Cat(2022, "Ceiling Cat — музейная версия", "👁️", "legendary", 65),
+    # Nora the Piano Cat — реальная знаменитая кошка из вирусного видео.
+    Cat(2023, "Nora — пианистка", "🎹", "epic", 42),
+    # Socks — знаменитый кот семьи Клинтон из архива Белого дома.
+    Cat(2024, "Socks — газон Белого дома", "🏛️", "common", 14),
+    Cat(2025, "Socks — официальный портрет", "📸", "rare", 25),
+    Cat(2026, "Socks — за президентским столом", "🪑", "legendary", 67),
 ]
 
 MEME_IMAGE_SOURCES = {
@@ -504,6 +510,26 @@ MEME_IMAGE_SOURCES = {
         "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Eva_and_Franco_Mattes,_Ceiling_Cat.jpg?width=900",
         "credit": "Eva & Franco Mattes; photo by Katherine Du Tiel", "license": "CC0 1.0",
         "source": "https://commons.wikimedia.org/wiki/File:Eva_and_Franco_Mattes,_Ceiling_Cat.jpg",
+    },
+    2023: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/NoraPianoCat.jpg?width=900",
+        "credit": "Burnell Yow!", "license": "CC BY-SA 3.0",
+        "source": "https://commons.wikimedia.org/wiki/File:NoraPianoCat.jpg",
+    },
+    2024: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Socks_the_Cat.jpg?width=900",
+        "credit": "Barbara Kinney / Clinton Presidential Library & Museum", "license": "Public domain (US federal work)",
+        "source": "https://commons.wikimedia.org/wiki/File:Socks_the_Cat.jpg",
+    },
+    2025: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Socks_the_Cat_Official_Portrait.jpg?width=900",
+        "credit": "Sharon Farmer / Clinton Presidential Library & Museum", "license": "Public Domain Mark 1.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Socks_the_Cat_Official_Portrait.jpg",
+    },
+    2026: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Socks_and_the_President's_Desk.jpg?width=900",
+        "credit": "U.S. National Archives", "license": "No known copyright restrictions",
+        "source": "https://commons.wikimedia.org/wiki/File:Socks_and_the_President's_Desk.jpg",
     },
 }
 
