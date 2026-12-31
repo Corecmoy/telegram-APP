@@ -383,6 +383,10 @@ REAL_MEME_CATS = [
     Cat(2018, "Maru и Kogo", "🐾", "rare", 23),
     # Komaru — отдельный кот, не путать с Maru.
     Cat(2019, "Komaru — игровой момент", "🎾", "rare", 21),
+    # Ранние интернет-мемы: Serious Cat и арт-версия Ceiling Cat.
+    Cat(2020, "Serious Cat — деловой портрет", "🧐", "rare", 24),
+    Cat(2021, "Serious Cat — крупный план", "💼", "epic", 40),
+    Cat(2022, "Ceiling Cat — музейная версия", "👁️", "legendary", 65),
 ]
 
 MEME_IMAGE_SOURCES = {
@@ -485,6 +489,21 @@ MEME_IMAGE_SOURCES = {
         "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Komarucat.jpg?width=900",
         "credit": "Dimonfox12", "license": "CC0 1.0",
         "source": "https://commons.wikimedia.org/wiki/File:Komarucat.jpg",
+    },
+    2020: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/BusinessCat_(236670416).jpg?width=900",
+        "credit": "Paulo Ordoveza", "license": "CC BY 2.0",
+        "source": "https://commons.wikimedia.org/wiki/File:BusinessCat_(236670416).jpg",
+    },
+    2021: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/BusinessCat_2006_(cropped).jpg?width=900",
+        "credit": "Paulo Ordoveza", "license": "CC BY 2.0",
+        "source": "https://commons.wikimedia.org/wiki/File:BusinessCat_2006_(cropped).jpg",
+    },
+    2022: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Eva_and_Franco_Mattes,_Ceiling_Cat.jpg?width=900",
+        "credit": "Eva & Franco Mattes; photo by Katherine Du Tiel", "license": "CC0 1.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Eva_and_Franco_Mattes,_Ceiling_Cat.jpg",
     },
 }
 
