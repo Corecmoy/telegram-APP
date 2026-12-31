@@ -736,8 +736,9 @@ def fmt_time(seconds: int) -> str:
 #  КЛАВИАТУРЫ
 # ============================================================
 def btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
-    """Цветная inline-кнопка Telegram Bot API 9.4+."""
-    return InlineKeyboardButton(text=text, callback_data=data, style=style)
+    """Единый стиль для всех inline-кнопок; цвет можно переопределить для действия."""
+    resolved_style = style or "primary"
+    return InlineKeyboardButton(text=text, callback_data=data, style=resolved_style)
 
 
 def back_keyboard() -> InlineKeyboardMarkup:
