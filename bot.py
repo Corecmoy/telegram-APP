@@ -1338,6 +1338,9 @@ def apply_successful_payment(
                 [(uid, cat.id, now) for cat in cats],
             )
 
+    if cats:
+        progress_quest(uid, "collection", len(cats))
+        add_xp(uid, len(cats) * 5)
     return "applied", cats
 
 
