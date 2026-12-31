@@ -113,8 +113,10 @@ class AutoDeleteCommandMiddleware(BaseMiddleware):
         if (
             isinstance(event, Message)
             and event.chat.type == "private"
-            and event.text
-            and event.text.lstrip().startswith("/")
+            and (
+                (event.text and event.text.lstrip().startswith("/"))
+                or (event.caption and event.caption.lstrip().startswith("/"))
+            )
             and not event.successful_payment
         ):
             try:
