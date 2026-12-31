@@ -7,6 +7,7 @@
     python bot.py
 """
 
+import asyncio
 import logging
 import os
 import random
@@ -21,6 +22,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
+    BufferedInputFile,
     BotCommand,
     CallbackQuery,
     InlineKeyboardButton,
@@ -37,6 +39,9 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DB_PATH = os.getenv("DB_PATH", "catcards.db")
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 CURRENCY = "XTR"  # Telegram Stars
+MEDIA_IMAGE_URL = "https://cataas.com/cat?width=640&height=640&unique={cat_id}"
+MEDIA_MAX_BYTES = 2 * 1024 * 1024
+_media_preload_task = None
 
 START_COINS = 100
 DAILY_COOLDOWN = 24 * 3600
@@ -302,6 +307,73 @@ def refresh_catalog() -> None:
     CATS = BASE_CATS + _build_meme_cats() + load_custom_cats()
     CAT_BY_ID = {c.id: c for c in CATS}
 
+
+async def cache_card_image(cat_id: int, session=None) -> bytes | None:
+    """Downloads one cat image once and stores it in the persistent database."""
+    with closing(db()) as conn:
+        row = conn.execute("SELECT image_data FROM card_media WHERE cat_id = ?", (cat_id,)).fetchone()
+        if row and row["image_data"]:
+            return bytes(row["image_data"])
+
+    if session is None:
+        import aiohttp
+        timeout = aiohttp.ClientTimeout(total=20)
+        async with aiohttp.ClientSession(timeout=timeout) as own_session:
+            return await cache_card_image(cat_id, own_session)
+
+    try:
+        async with session.get(MEDIA_IMAGE_URL.format(cat_id=cat_id)) as response:
+            if response.status != 200 or not response.headers.get("Content-Type", "").startswith("image/"):
+                log.warning("Image source rejected card %s (HTTP %s)", cat_id, response.status)
+                return None
+            data = await response.read()
+            if not data or len(data) > MEDIA_MAX_BYTES:
+                return None
+    except Exception as exc:
+        log.warning("Image download failed for card %s: %s", cat_id, exc)
+        return None
+
+    with closing(db()) as conn, conn:
+        conn.execute(
+            "INSERT INTO card_media (cat_id, image_data, downloaded_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (cat_id) DO UPDATE SET image_data = EXCLUDED.image_data, downloaded_at = EXCLUDED.downloaded_at",
+            (cat_id, data, int(time.time())),
+        )
+    return data
+
+
+async def preload_card_images(bot=None) -> None:
+    """Loads missing catalogue images in the background and stops at 100%."""
+    import aiohttp
+    timeout = aiohttp.ClientTimeout(total=20)
+    connector = aiohttp.TCPConnector(limit=4, ttl_dns_cache=300)
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        while True:
+            catalogue = list(CATS)
+            with closing(db()) as conn:
+                rows = conn.execute("SELECT cat_id FROM card_media WHERE image_data IS NOT NULL").fetchall()
+            ready = {int(row["cat_id"]) for row in rows}
+            missing = [cat.id for cat in catalogue if not cat.file_id and cat.id not in ready]
+            total = sum(1 for cat in catalogue if not cat.file_id)
+            if not missing:
+                log.info("Card image cache complete: %s/%s. Background downloads stopped.", total, total)
+                return
+            semaphore = asyncio.Semaphore(4)
+            async def worker(cid):
+                async with semaphore:
+                    return await cache_card_image(cid, session)
+            results = await asyncio.gather(*(worker(cid) for cid in missing), return_exceptions=True)
+            loaded = sum(1 for result in results if isinstance(result, bytes))
+            log.info("Card images: %s/%s cached (+%s this pass)", total-len(missing)+loaded, total, loaded)
+            if loaded != len(missing):
+                await asyncio.sleep(60)
+
+
+def start_media_preload(bot=None) -> None:
+    global _media_preload_task
+    if _media_preload_task is None or _media_preload_task.done():
+        _media_preload_task = asyncio.create_task(preload_card_images(bot))
+
 PACKS = {
     "basic": {
         "title": "📦 Базовый пак", "stars": 50, "count": 3, "min": "common",
@@ -377,6 +449,7 @@ def init_db():
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_user ON cards(user_id)")
+            conn.execute("CREATE TABLE IF NOT EXISTS card_media (cat_id BIGINT PRIMARY KEY, image_data BYTEA NOT NULL, downloaded_at BIGINT NOT NULL)")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS custom_cats (
                     id BIGSERIAL PRIMARY KEY,
@@ -418,6 +491,7 @@ def init_db():
                 obtained_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_cards_user ON cards(user_id);
+            CREATE TABLE IF NOT EXISTS card_media (cat_id INTEGER PRIMARY KEY, image_data BLOB NOT NULL, downloaded_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS custom_cats (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 name       TEXT NOT NULL,
@@ -1042,12 +1116,25 @@ def delete_custom_cat(cat_id: int) -> bool:
 
 
 async def send_card(msg: Message, cat: Cat, header: str = "") -> None:
-    """Отправляет карточку: с фото, если оно есть, иначе текстом."""
+    """Отправляет карточку с фото из кэша; при отсутствии пробует загрузить."""
     text = header + render_card(cat)
     if cat.file_id:
         await msg.answer_photo(photo=cat.file_id, caption=text)
-    else:
-        await msg.answer(text)
+        return
+    image_data = await cache_card_image(cat.id)
+    if image_data:
+        sent = await msg.answer_photo(
+            photo=BufferedInputFile(image_data, filename=f"cat_{cat.id}.jpg"),
+            caption=text,
+        )
+        try:
+            file_id = sent.photo[-1].file_id
+            with closing(db()) as conn, conn:
+                conn.execute("UPDATE card_media SET file_id = ? WHERE cat_id = ?", (file_id, cat.id))
+        except Exception as exc:
+            log.warning("Could not save Telegram file_id for card %s: %s", cat.id, exc)
+        return
+    await msg.answer(text)
 
 
 # ============================================================
