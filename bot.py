@@ -608,31 +608,8 @@ async def cache_card_image(cat_id: int, session=None) -> bytes | None:
 
 
 async def preload_card_images(bot=None) -> None:
-    """Loads missing catalogue images in the background and stops at 100%."""
-    import aiohttp
-    timeout = aiohttp.ClientTimeout(total=20)
-    connector = aiohttp.TCPConnector(limit=4, ttl_dns_cache=300)
-    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
-        while True:
-            catalogue = list(REAL_MEME_CATS)
-            with closing(db()) as conn:
-                rows = conn.execute("SELECT cat_id FROM card_media WHERE image_data IS NOT NULL AND LENGTH(image_data) > 0").fetchall()
-            ready = {int(row["cat_id"]) for row in rows}
-            missing = [cat.id for cat in catalogue if not cat.file_id and cat.id not in ready]
-            total = sum(1 for cat in catalogue if not cat.file_id)
-            if not missing:
-                log.info("Card image cache ready: %s/%s available.", total, total)
-                return
-            batch = missing[:MEDIA_CACHE_MAX_ITEMS]
-            semaphore = asyncio.Semaphore(3)
-            async def worker(cid):
-                async with semaphore:
-                    return await cache_card_image(cid, session)
-            results = await asyncio.gather(*(worker(cid) for cid in batch), return_exceptions=True)
-            loaded = sum(1 for result in results if isinstance(result, bytes))
-            log.info("Initial image cache warmed: %s images; remaining images load on demand.", loaded)
-            return
-
+    """No bulk Wikimedia downloads: Telegram fetches and caches each image on first use."""
+    log.info("Meme image delivery is lazy via Telegram media servers; no outbound Wikimedia preload.")
 
 def start_media_preload(bot=None) -> None:
     global _media_preload_task
@@ -1836,7 +1813,7 @@ async def send_card(msg: Message, cat: Cat, header: str = "", reply_markup=None)
             )
         except Exception as exc:
             log.warning("Telegram could not fetch source image for card %s: %s", cat.id, exc)
-            await msg.answer(text + "\\n\\n<i>Фото временно недоступно; карточка сохранена.</i>",
+            await msg.answer(text + "\n\n<i>Фото временно недоступно; карточка сохранена.</i>",
                              reply_markup=reply_markup)
             return
 
