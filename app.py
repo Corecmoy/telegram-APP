@@ -59,7 +59,12 @@ async def register_telegram_webhook():
         allowed_updates=dp.resolve_used_update_types(),
         drop_pending_updates=False,
     )
-    await bot.set_my_name(name="Котопридурки")
+    try:
+        await bot.set_my_name(name="Котопридурки")
+    except Exception as exc:
+        # Telegram rate-limits profile-name changes; this must not block commands/webhook.
+        print(f"Котопридурки set_my_name skipped: {type(exc).__name__}: {exc}")
+
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать игру"),
         BotCommand(command="daily", description="Котик дня"),
