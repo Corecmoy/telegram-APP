@@ -579,6 +579,18 @@ def init_db():
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_duel BIGINT NOT NULL DEFAULT 0")
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS xp INTEGER NOT NULL DEFAULT 0")
             conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1")
+            conn.execute(
+                "INSERT INTO bot_admins (user_id, role, added_at, added_by) VALUES (?, 'owner', ?, ?) "
+                "ON CONFLICT (user_id) DO UPDATE SET role = 'owner'",
+                (OWNER_ID, int(time.time()), OWNER_ID),
+            )
+            for admin_id in ADMIN_IDS:
+                if admin_id != OWNER_ID:
+                    conn.execute(
+                        "INSERT INTO bot_admins (user_id, role, added_at, added_by) VALUES (?, 'admin', ?, ?) "
+                        "ON CONFLICT (user_id) DO NOTHING",
+                        (admin_id, int(time.time()), OWNER_ID),
+                    )
         return
 
     with closing(db()) as conn, conn:
@@ -1619,6 +1631,101 @@ async def send_card(msg: Message, cat: Cat, header: str = "", reply_markup=None)
 # ============================================================
 #  АДМИН-КОМАНДЫ
 # ============================================================
+@router.message(Command("admin"))
+async def cmd_admin(m: Message) -> None:
+    if not is_admin(m.from_user.id):
+        return
+    lines = [
+        "🛡 <b>ПАНЕЛЬ АДМИНИСТРАТОРА</b>", "",
+        "/admins — список команды", "/adminstats — статистика",
+        "/cleanup — безопасная очистка", "/cathelp — управление котиками",
+    ]
+    if is_owner(m.from_user.id):
+        lines.extend(["", "👑 <b>Команды владельца</b>",
+                      "/adminadd ID — выдать права", "/adminremove ID — снять права"])
+    await m.answer("\n".join(lines))
+
+
+@router.message(Command("admins"))
+async def cmd_admins(m: Message) -> None:
+    if not is_admin(m.from_user.id):
+        return
+    with closing(db()) as conn:
+        rows = conn.execute("SELECT user_id, role FROM bot_admins ORDER BY role, user_id").fetchall()
+    lines = [("👑 Владелец" if row["role"] == "owner" else "🛡 Администратор")
+             + " · <code>" + str(row["user_id"]) + "</code>" for row in rows]
+    await m.answer("👥 <b>Команда управления</b>\n\n" + "\n".join(lines))
+
+
+@router.message(Command("adminadd"))
+async def cmd_admin_add(m: Message, command: CommandObject) -> None:
+    if not is_owner(m.from_user.id):
+        return
+    raw = (command.args or "").strip()
+    if not raw.isdigit() or int(raw) <= 0:
+        await m.answer("Использование: <code>/adminadd TELEGRAM_ID</code>")
+        return
+    target = int(raw)
+    if add_admin_user(target, m.from_user.id):
+        await m.answer(f"✅ <code>{target}</code> получил права администратора.")
+    else:
+        await m.answer("ℹ️ Пользователь уже администратор или является владельцем.")
+
+
+@router.message(Command("adminremove"))
+async def cmd_admin_remove(m: Message, command: CommandObject) -> None:
+    if not is_owner(m.from_user.id):
+        return
+    raw = (command.args or "").strip()
+    if not raw.isdigit() or int(raw) <= 0:
+        await m.answer("Использование: <code>/adminremove TELEGRAM_ID</code>")
+        return
+    target = int(raw)
+    if remove_admin_user(target):
+        await m.answer(f"✅ Права администратора сняты с <code>{target}</code>.")
+    else:
+        await m.answer("ℹ️ Администратор не найден; права владельца снять нельзя.")
+
+
+@router.message(Command("cleanup"))
+async def cmd_cleanup(m: Message) -> None:
+    if not is_admin(m.from_user.id):
+        return
+    stats = await asyncio.to_thread(run_maintenance)
+    await m.answer(
+        "🧹 <b>Обслуживание завершено</b>\n\n"
+        f"Удалено старых записей заданий: <b>{stats['old_quest_rows_removed']}</b>\n"
+        f"Вытеснено файлового кэша: <b>{stats['media_blobs_evicted']}</b>\n"
+        f"Кэш: <b>{stats['media_cache_items']}/{MEDIA_CACHE_MAX_ITEMS}</b> файлов, "
+        f"<b>{stats['media_cache_bytes'] / 1024 / 1024:.1f}/32 МБ</b>\n\n"
+        "Игроки, коллекции, монеты, уровни, Premium и платежи не затрагивались."
+    )
+
+
+@router.message(Command("adminstats"))
+async def cmd_admin_stats(m: Message) -> None:
+    if not is_admin(m.from_user.id):
+        return
+    with closing(db()) as conn:
+        counts = {}
+        for table in ("users", "cards", "processed_payments", "event_claims", "quest_progress", "custom_cats"):
+            counts[table] = int(conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"])
+        media = conn.execute(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(image_data)), 0) AS bytes "
+            "FROM card_media WHERE image_data IS NOT NULL AND LENGTH(image_data) > 0"
+        ).fetchone()
+    await m.answer(
+        "📊 <b>СОСТОЯНИЕ ИГРЫ</b>\n\n"
+        f"👥 Игроков: <b>{counts['users']}</b>\n"
+        f"🃏 Карточек: <b>{counts['cards']}</b>\n"
+        f"💳 Платежей: <b>{counts['processed_payments']}</b>\n"
+        f"🎉 Наград событий: <b>{counts['event_claims']}</b>\n"
+        f"📋 Записей заданий: <b>{counts['quest_progress']}</b>\n"
+        f"🐱 Авторских котиков: <b>{counts['custom_cats']}</b>\n"
+        f"🖼 Кэш изображений: <b>{media['n']} файлов · {int(media['bytes']) / 1024 / 1024:.1f} МБ</b>"
+    )
+
+
 CAT_HELP = (
     "🛠 <b>Как добавить котика</b>\n\n"
     "Отправь боту <b>фото с подписью</b> (или текст без фото):\n"
@@ -1634,8 +1741,40 @@ CAT_HELP = (
 )
 
 
+def is_owner(uid: int) -> bool:
+    if uid == OWNER_ID:
+        return True
+    with closing(db()) as conn:
+        row = conn.execute("SELECT role FROM bot_admins WHERE user_id = ?", (uid,)).fetchone()
+    return bool(row and row["role"] == "owner")
+
+
 def is_admin(uid: int) -> bool:
-    return uid in ADMIN_IDS
+    if uid == OWNER_ID or uid in ADMIN_IDS:
+        return True
+    with closing(db()) as conn:
+        row = conn.execute("SELECT 1 FROM bot_admins WHERE user_id = ?", (uid,)).fetchone()
+    return row is not None
+
+
+def add_admin_user(uid: int, added_by: int) -> bool:
+    if uid == OWNER_ID:
+        return False
+    with closing(db()) as conn, conn:
+        cur = conn.execute(
+            "INSERT INTO bot_admins (user_id, role, added_at, added_by) VALUES (?, 'admin', ?, ?) "
+            "ON CONFLICT (user_id) DO NOTHING",
+            (uid, int(time.time()), added_by),
+        )
+    return cur.rowcount == 1
+
+
+def remove_admin_user(uid: int) -> bool:
+    if uid == OWNER_ID:
+        return False
+    with closing(db()) as conn, conn:
+        cur = conn.execute("DELETE FROM bot_admins WHERE user_id = ? AND role = 'admin'", (uid,))
+    return cur.rowcount == 1
 
 
 def parse_cat_fields(args: str) -> dict:
@@ -1760,6 +1899,7 @@ async def main() -> None:
 
     init_db()
     refresh_catalog()
+    start_maintenance()
 
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     start_media_preload(bot)
