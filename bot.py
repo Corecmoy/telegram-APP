@@ -361,9 +361,14 @@ _MEME_RAW = """
 # Реальные мемные коты. ID 2000+ не пересекаются со старыми коллекциями и кастомными котами.
 REAL_MEME_CATS = [
     Cat(2000, "Longcat", "📏", "common", 10),
-    Cat(2001, "Hamilton the Hipster Cat", "🕶️", "rare", 19),
+    Cat(2001, "Кот в очках — мемный образ", "🕶️", "rare", 19),
     Cat(2002, "Lil Bub", "😺", "epic", 32),
-    Cat(2003, "Grumpy Cat (Tardar Sauce)", "😾", "legendary", 55),
+    Cat(2003, "Grumpy Cat — портрет", "😾", "legendary", 55),
+    Cat(2004, "Grumpy Cat — сонный режим", "😴", "common", 12),
+    Cat(2005, "Grumpy Cat — VidCon", "📸", "rare", 21),
+    Cat(2006, "Maru — кот-Будда", "🧘", "epic", 34),
+    Cat(2007, "Maru — прогулка в Осаке", "🎌", "rare", 20),
+    Cat(2008, "Lil Bub — космический портрет", "🌌", "legendary", 58),
 ]
 
 MEME_IMAGE_SOURCES = {
@@ -386,6 +391,31 @@ MEME_IMAGE_SOURCES = {
         "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/dc/Grumpy_Cat_%2814556024763%29_%28cropped%29.jpg/960px-Grumpy_Cat_%2814556024763%29_%28cropped%29.jpg",
         "credit": "Gage Skidmore", "license": "CC BY-SA 2.0",
         "source": "https://commons.wikimedia.org/wiki/File:Grumpy_Cat_(14556024763)_(cropped).jpg",
+    },
+    2004: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e2/Grumpy_Cat_%2814351394877%29.jpg/960px-Grumpy_Cat_%2814351394877%29.jpg",
+        "credit": "Gage Skidmore", "license": "CC BY-SA 2.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Grumpy_Cat_(14351394877).jpg",
+    },
+    2005: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a0/Grumpy_Cat_%2814349262900%29.jpg/960px-Grumpy_Cat_%2814349262900%29.jpg",
+        "credit": "Gage Skidmore", "license": "CC BY-SA 2.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Grumpy_Cat_(14349262900).jpg",
+    },
+    2006: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7a/Maru_the_Buddha_cat.jpg/500px-Maru_the_Buddha_cat.jpg",
+        "credit": "Immanuelle", "license": "CC BY 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Maru_the_Buddha_cat.jpg",
+    },
+    2007: {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/Maru_the_Cat_in_Osaka.jpg/960px-Maru_the_Cat_in_Osaka.jpg",
+        "credit": "Immanuelle", "license": "CC BY 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Maru_the_Cat_in_Osaka.jpg",
+    },
+    2008: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Lil-Bub-2013.jpg/960px-Lil-Bub-2013.jpg",
+        "credit": "Joyful Noise Recordings", "license": "CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Lil-Bub-2013.jpg",
     },
 }
 
