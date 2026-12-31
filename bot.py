@@ -450,6 +450,8 @@ def init_db():
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_user ON cards(user_id)")
             conn.execute("CREATE TABLE IF NOT EXISTS card_media (cat_id BIGINT PRIMARY KEY, image_data BYTEA NOT NULL, file_id TEXT, downloaded_at BIGINT NOT NULL)")
+            # Upgrade older card_media tables created before Telegram file_id caching.
+            conn.execute("ALTER TABLE card_media ADD COLUMN IF NOT EXISTS file_id TEXT")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS custom_cats (
                     id BIGSERIAL PRIMARY KEY,
