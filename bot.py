@@ -636,6 +636,74 @@ def is_premium(user: dict) -> bool:
     return user["premium_until"] > int(time.time())
 
 
+def current_quest_date() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def add_xp(uid: int, amount: int) -> tuple[int, int]:
+    with closing(db()) as conn, conn:
+        row = conn.execute("SELECT xp, level FROM users WHERE user_id = ?", (uid,)).fetchone()
+        xp, level = int(row["xp"]), int(row["level"])
+        xp += amount
+        while xp >= level * 100:
+            xp -= level * 100
+            level += 1
+        conn.execute("UPDATE users SET xp = ?, level = ? WHERE user_id = ?", (xp, level, uid))
+    return level, xp
+
+
+def progress_quest(uid: int, quest_id: str, amount: int = 1) -> None:
+    if quest_id not in QUESTS:
+        return
+    target = QUESTS[quest_id]["target"]
+    with closing(db()) as conn, conn:
+        conn.execute(
+            "INSERT INTO quest_progress (user_id, quest_date, quest_id, progress, claimed) "
+            "VALUES (?, ?, ?, ?, 0) ON CONFLICT (user_id, quest_date, quest_id) "
+            "DO UPDATE SET progress = CASE WHEN quest_progress.progress + EXCLUDED.progress > ? "
+            "THEN ? ELSE quest_progress.progress + EXCLUDED.progress END",
+            (uid, current_quest_date(), quest_id, amount, target, target),
+        )
+
+
+def get_quest_progress(uid: int, quest_id: str) -> tuple[int, bool]:
+    with closing(db()) as conn:
+        row = conn.execute(
+            "SELECT progress, claimed FROM quest_progress WHERE user_id = ? AND quest_date = ? AND quest_id = ?",
+            (uid, current_quest_date(), quest_id),
+        ).fetchone()
+    return (int(row["progress"]), bool(row["claimed"])) if row else (0, False)
+
+
+def claim_coin_daily(uid: int, name: str, now: int) -> bool:
+    user = get_user(uid, name)
+    reward = COIN_DAILY_REWARD + (50 if is_premium(user) else 0)
+    with closing(db()) as conn, conn:
+        cur = conn.execute(
+            "UPDATE users SET last_coin_daily = ?, coins = coins + ? "
+            "WHERE user_id = ? AND last_coin_daily <= ?",
+            (now, reward, uid, now - COIN_DAILY_COOLDOWN),
+        )
+        return cur.rowcount == 1
+
+
+def claim_quest_reward(uid: int, quest_id: str) -> int:
+    quest = QUESTS.get(quest_id)
+    if not quest:
+        return 0
+    with closing(db()) as conn, conn:
+        cur = conn.execute(
+            "UPDATE quest_progress SET claimed = 1 WHERE user_id = ? AND quest_date = ? "
+            "AND quest_id = ? AND progress >= ? AND claimed = 0",
+            (uid, current_quest_date(), quest_id, quest["target"]),
+        )
+        if cur.rowcount != 1:
+            return 0
+        conn.execute("UPDATE users SET coins = coins + ? WHERE user_id = ?", (quest["reward"], uid))
+    add_xp(uid, 25)
+    return quest["reward"]
+
+
 # ============================================================
 #  ИГРОВАЯ ЛОГИКА
 # ============================================================
