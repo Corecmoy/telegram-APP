@@ -420,7 +420,10 @@ def refresh_catalog() -> None:
 
 
 async def cache_card_image(cat_id: int, session=None) -> bytes | None:
-    """Downloads one cat image once and stores it in the persistent database."""
+    """Downloads the exact image assigned to a real meme cat."""
+    source = MEME_IMAGE_SOURCES.get(cat_id)
+    if not source:
+        return None
     with closing(db()) as conn:
         row = conn.execute("SELECT image_data FROM card_media WHERE cat_id = ?", (cat_id,)).fetchone()
         if row and row["image_data"]:
@@ -433,7 +436,7 @@ async def cache_card_image(cat_id: int, session=None) -> bytes | None:
             return await cache_card_image(cat_id, own_session)
 
     try:
-        async with session.get(MEDIA_IMAGE_URL.format(cat_id=cat_id)) as response:
+        async with session.get(source['url']) as response:
             if response.status != 200 or not response.headers.get("Content-Type", "").startswith("image/"):
                 log.warning("Image source rejected card %s (HTTP %s)", cat_id, response.status)
                 return None
@@ -460,7 +463,7 @@ async def preload_card_images(bot=None) -> None:
     connector = aiohttp.TCPConnector(limit=4, ttl_dns_cache=300)
     async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
         while True:
-            catalogue = list(CATS)
+            catalogue = list(REAL_MEME_CATS)
             with closing(db()) as conn:
                 rows = conn.execute("SELECT cat_id FROM card_media WHERE image_data IS NOT NULL AND LENGTH(image_data) > 0").fetchall()
             ready = {int(row["cat_id"]) for row in rows}
@@ -868,19 +871,28 @@ def claim_quest_reward(uid: int, quest_id: str) -> int:
 #  ИГРОВАЯ ЛОГИКА
 # ============================================================
 def draw_card(min_rarity: str = "common") -> Cat:
+    # Старые карточки остаются в коллекциях, но больше не выпадают.
+    pool = REAL_MEME_CATS + load_custom_cats()
     allowed = RARITY_ORDER[RARITY_ORDER.index(min_rarity):]
-    weights = [RARITIES[r]["weight"] for r in allowed]
+    available = {rarity: [cat for cat in pool if cat.rarity == rarity] for rarity in allowed}
+    allowed = [rarity for rarity in allowed if available[rarity]]
+    weights = [RARITIES[rarity]["weight"] for rarity in allowed]
     rarity = random.choices(allowed, weights=weights, k=1)[0]
-    return random.choice([c for c in CATS if c.rarity == rarity])
+    return random.choice(available[rarity])
 
 
 def render_card(cat: Cat) -> str:
     r = RARITIES[cat.rarity]
     stars = "★" * (RARITY_ORDER.index(cat.rarity) + 1)
+    credit = MEME_IMAGE_SOURCES.get(cat.id)
+    attribution = (
+        f"\n<a href="{credit['source']}">Фото: {credit['credit']} · {credit['license']}</a>"
+        if credit else ""
+    )
     return (
         f"<b>{cat.emoji} {cat.name}</b>\n"
         f"{r['emoji']} {r['name']}  <code>{stars}</code>\n"
-        f"⚔️ Атака: <b>{cat.attack}</b>"
+        f"⚔️ Атака: <b>{cat.attack}</b>{attribution}"
     )
 
 
@@ -1635,6 +1647,10 @@ async def send_card(msg: Message, cat: Cat, header: str = "", reply_markup=None)
     text = header + render_card(cat)
     if cat.file_id:
         await msg.answer_photo(photo=cat.file_id, caption=text, reply_markup=reply_markup)
+        return
+    if cat.id not in MEME_IMAGE_SOURCES:
+        # Legacy cards stay in inventories, but unrelated random photos are never attached.
+        await msg.answer(text, reply_markup=reply_markup)
         return
     image_data = await cache_card_image(cat.id)
     with closing(db()) as conn:
