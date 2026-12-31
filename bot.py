@@ -1750,7 +1750,7 @@ def is_owner(uid: int) -> bool:
 
 
 def is_admin(uid: int) -> bool:
-    if uid == OWNER_ID or uid in ADMIN_IDS:
+    if uid == OWNER_ID:
         return True
     with closing(db()) as conn:
         row = conn.execute("SELECT 1 FROM bot_admins WHERE user_id = ?", (uid,)).fetchone()
