@@ -1,4 +1,4 @@
-"""CatCards webhook entrypoint for Vercel Python Functions."""
+"""Котопридурки webhook entrypoint for Vercel Python Functions."""
 import asyncio
 import hmac
 import os
@@ -16,7 +16,7 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 SETUP_SECRET = os.getenv("SETUP_SECRET", "").strip()
 WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").strip().rstrip("/")
 
-app = FastAPI(title="CatCards Telegram webhook")
+app = FastAPI(title="Котопридурки Telegram webhook")
 
 _bot = None
 _dispatcher = None
@@ -49,7 +49,7 @@ async def get_runtime():
 
 async def register_telegram_webhook():
     if not BOT_TOKEN or not WEBHOOK_URL or not WEBHOOK_SECRET:
-        print("CatCards webhook setup skipped: required environment variables are missing")
+        print("Котопридурки webhook setup skipped: required environment variables are missing")
         return
 
     bot, dp = await get_runtime()
@@ -73,7 +73,7 @@ async def register_telegram_webhook():
     ])
     await bot.set_my_short_description(short_description=catcards.SHORT_DESCRIPTION)
     await bot.set_my_description(description=catcards.DESCRIPTION)
-    print(f"CatCards Telegram webhook registered: {WEBHOOK_URL}/webhook")
+    print(f"Котопридурки Telegram webhook registered: {WEBHOOK_URL}/webhook")
 
 
 @app.on_event("startup")
@@ -82,17 +82,17 @@ async def startup_register_webhook():
         await register_telegram_webhook()
     except Exception as exc:
         # Keep the HTTP service available; Render logs expose the precise Telegram/API error.
-        print(f"CatCards webhook registration failed: {type(exc).__name__}: {exc}")
+        print(f"Котопридурки webhook registration failed: {type(exc).__name__}: {exc}")
 
 
 @app.get("/")
 async def home():
-    return {"service": "CatCards", "mode": "webhook", "ok": True}
+    return {"service": "Котопридурки", "mode": "webhook", "ok": True}
 
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "service": "CatCards"}
+    return {"ok": True, "service": "Котопридурки"}
 
 
 @app.get("/setup")
