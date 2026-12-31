@@ -1,4 +1,4 @@
-# CatCards 🐾
+# Котопридурки 🐾
 
 Карточный Telegram-бот на Python и aiogram 3. Пользователи собирают котиков, получают ежедневные карточки, участвуют в дуэлях и покупают паки за Telegram Stars.
 
@@ -35,7 +35,7 @@
 
 ## Render: production webhook
 
-CatCards can run as a Render Web Service using the existing FastAPI app.
+Котопридурки can run as a Render Web Service using the existing FastAPI app.
 
 - Runtime: Python
 - Build command: `pip install -r requirements.txt`
