@@ -449,7 +449,7 @@ def init_db():
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_user ON cards(user_id)")
-            conn.execute("CREATE TABLE IF NOT EXISTS card_media (cat_id BIGINT PRIMARY KEY, image_data BYTEA NOT NULL, downloaded_at BIGINT NOT NULL)")
+            conn.execute("CREATE TABLE IF NOT EXISTS card_media (cat_id BIGINT PRIMARY KEY, image_data BYTEA NOT NULL, file_id TEXT, downloaded_at BIGINT NOT NULL)")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS custom_cats (
                     id BIGSERIAL PRIMARY KEY,
@@ -491,7 +491,7 @@ def init_db():
                 obtained_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_cards_user ON cards(user_id);
-            CREATE TABLE IF NOT EXISTS card_media (cat_id INTEGER PRIMARY KEY, image_data BLOB NOT NULL, downloaded_at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS card_media (cat_id INTEGER PRIMARY KEY, image_data BLOB NOT NULL, file_id TEXT, downloaded_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS custom_cats (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 name       TEXT NOT NULL,
@@ -1122,6 +1122,11 @@ async def send_card(msg: Message, cat: Cat, header: str = "") -> None:
         await msg.answer_photo(photo=cat.file_id, caption=text)
         return
     image_data = await cache_card_image(cat.id)
+    with closing(db()) as conn:
+        media_row = conn.execute("SELECT file_id FROM card_media WHERE cat_id = ?", (cat.id,)).fetchone()
+    if media_row and media_row["file_id"]:
+        await msg.answer_photo(photo=media_row["file_id"], caption=text)
+        return
     if image_data:
         sent = await msg.answer_photo(
             photo=BufferedInputFile(image_data, filename=f"cat_{cat.id}.jpg"),
@@ -1211,6 +1216,7 @@ async def cmd_addcat(m: Message, command: CommandObject) -> None:
 
     cat_id = add_custom_cat(name, emoji, rarity, attack, file_id)
     refresh_catalog()
+    start_media_preload(m.bot)
 
     await send_card(m, CAT_BY_ID[cat_id], header=f"✅ <b>Котик добавлен</b> (id {cat_id})\n\n")
 
@@ -1240,6 +1246,7 @@ async def main() -> None:
     refresh_catalog()
 
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    start_media_preload(bot)
     dp = Dispatcher()
     dp.include_router(router)
 
