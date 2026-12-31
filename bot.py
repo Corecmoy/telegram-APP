@@ -26,6 +26,7 @@ from aiogram.types import (
     BufferedInputFile,
     BotCommand,
     CallbackQuery,
+    ChatMemberUpdated,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     LabeledPrice,
@@ -71,6 +72,22 @@ logging.basicConfig(
 )
 log = logging.getLogger("catcards")
 router = Router(name="catcards")
+
+
+@router.my_chat_member()
+async def reject_group_addition(update: ChatMemberUpdated) -> None:
+    """Immediately leave any group/supergroup the bot is added to."""
+    chat = update.chat
+    if chat.type not in ("group", "supergroup"):
+        return
+    old_status = update.old_chat_member.status
+    new_status = update.new_chat_member.status
+    if old_status in ("left", "kicked") and new_status in ("member", "administrator"):
+        try:
+            await update.bot.leave_chat(chat.id)
+            log.warning("Rejected group addition and left chat_id=%s", chat.id)
+        except Exception:
+            log.exception("Could not leave group chat_id=%s after being added", chat.id)
 
 
 # ============================================================
