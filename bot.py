@@ -903,36 +903,59 @@ async def send_collection(msg: Message, uid: int, name: str) -> None:
 async def send_duel(msg: Message, uid: int, name: str) -> None:
     mine = user_cards(uid)
     if not mine:
-        await msg.answer("⚔️ Для дуэли нужен котик. Получи его через /daily")
+        await msg.answer("⚔️ Для дуэли сначала получи котика дня.", reply_markup=back_keyboard())
         return
-
     u = get_user(uid, name)
+    now = int(time.time())
+    if int(u.get("last_duel", 0)) > now - DUEL_COOLDOWN:
+        left = int(u["last_duel"]) + DUEL_COOLDOWN - now
+        await msg.answer(f"⏳ Следующая дуэль через <b>{fmt_time(left)}</b>.", reply_markup=back_keyboard())
+        return
+    with closing(db()) as conn, conn:
+        cur = conn.execute(
+            "UPDATE users SET last_duel = ? WHERE user_id = ? AND last_duel <= ?",
+            (now, uid, now - DUEL_COOLDOWN),
+        )
+        if cur.rowcount != 1:
+            await msg.answer("⏳ Дуэль уже использована или ещё перезаряжается.", reply_markup=back_keyboard())
+            return
     me = random.choice(mine)
     enemy = draw_card()
-
     my_score = me.attack * random.uniform(0.8, 1.2)
     enemy_score = enemy.attack * random.uniform(0.8, 1.2)
-
     if my_score >= enemy_score:
-        reward = max(1, int(enemy.attack * DUEL_REWARD_RATIO))
-        update_user(uid, coins=u["coins"] + reward, wins=u["wins"] + 1)
-        result = f"🏆 <b>Победа!</b> +{reward} 💰"
+        reward = random.randint(20, 35) + enemy.attack // 8
+        latest = get_user(uid, name)
+        update_user(uid, coins=latest["coins"] + reward, wins=latest["wins"] + 1)
+        progress_quest(uid, "duel")
+        level, xp = add_xp(uid, 30)
+        result = f"🏆 <b>Победа!</b> +{reward} 💰 · +30 XP"
     else:
-        result = "💥 <b>Поражение.</b> Попробуй ещё раз!"
-
+        latest = get_user(uid, name)
+        update_user(uid, coins=latest["coins"] + 5)
+        level, xp = add_xp(uid, 10)
+        result = "💥 <b>Поражение.</b> +5 💰 · +10 XP за участие"
     await msg.answer(
-        "⚔️ <b>Дуэль</b>\n\n"
-        f"Ты: {me.emoji} {me.name} ({me.attack})\n"
-        f"Соперник: {enemy.emoji} {enemy.name} ({enemy.attack})\n\n"
-        f"{result}"
+        "⚔️ <b>ДУЭЛЬ С ДИКИМ КОТОМ</b>\n━━━━━━━━━━━━━━\n"
+        f"Твой боец: {me.emoji} <b>{me.name}</b> · ⚔️{me.attack}\n"
+        f"Соперник: {enemy.emoji} <b>{enemy.name}</b> · ⚔️{enemy.attack}\n\n"
+        f"{result}\n🏅 Уровень: {level} · {xp}/{level * 100} XP\n⏱ Новая дуэль через час.",
+        reply_markup=back_keyboard(),
     )
 
 
 async def send_shop(msg: Message) -> None:
-    lines = ["🛒 <b>Магазин паков</b>", "Оплата в Telegram Stars ⭐\n"]
+    lines = [
+        "🛒 <b>МАГАЗИН КОТОПРИДУРКОВ</b>", "━━━━━━━━━━━━━━",
+        "<b>За монеты — без доната</b>",
+        "🐾 Стартовый пак: 3 карточки за 250 монет.",
+        "💎 Редкий пак: 3 карточки, минимум редкие, за 750 монет.",
+        "", "<b>За Telegram Stars</b>",
+    ]
     for p in PACKS.values():
         lines.append(f"{p['title']} — <b>{p['stars']} ⭐</b>\n<i>{p['desc']}</i>")
-    await msg.answer("\n\n".join(lines), reply_markup=shop_keyboard())
+    lines.append("\n⭐ Premium: ускоренное получение котиков и +50 монет к ежедневному бонусу.")
+    await msg.answer("\n".join(lines), reply_markup=shop_keyboard())
 
 
 async def send_premium_info(msg: Message) -> None:
@@ -940,10 +963,13 @@ async def send_premium_info(msg: Message) -> None:
         "⭐ <b>Котопридурки Premium</b>\n\n"
         f"• Котик через каждые {PREMIUM_DAILY_COOLDOWN // 3600} ч вместо 24 ч\n"
         f"• Срок: {PREMIUM_DAYS} дней\n"
-        f"• Стоимость: <b>{PREMIUM_STARS} ⭐</b>",
-        reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[btn(f"Купить за {PREMIUM_STARS} ⭐", "buy:premium", "success")]]
-        ),
+        f"• Ежедневный бонус: +150 монет вместо +100\n"
+        f"• Стоимость: <b>{PREMIUM_STARS} ⭐ за {PREMIUM_DAYS} дней</b>\n\n"
+        "Задания, монеты и все основные игровые режимы остаются доступны бесплатно.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [btn(f"⭐ Купить за {PREMIUM_STARS} Stars", "buy:premium", "success")],
+            [btn("🏠 Главное меню", "menu:home", "primary")],
+        ]),
     )
 
 
@@ -963,8 +989,10 @@ async def send_top(msg: Message) -> None:
 HELP_TEXT = (
     "📜 <b>Команды Котопридурки</b>\n\n"
     "🎁 /daily — котик дня\n"
+    "💰 /bonus — ежедневные монеты\n"
+    "📋 /quests — ежедневные задания\n"
     "🃏 /collection — твоя коллекция\n"
-    "⚔️ /duel — дуэль с соперником\n"
+    "⚔️ /duel — дуэль с соперником (раз в час)\n"
     "🛒 /shop — паки за ⭐\n"
     "⭐ /premium — подписка Premium\n"
     "👤 /profile — профиль\n"
@@ -1084,6 +1112,16 @@ async def cmd_daily(m: Message) -> None:
     await send_daily(m, m.from_user.id, m.from_user.full_name)
 
 
+@router.message(Command("bonus"))
+async def cmd_bonus(m: Message) -> None:
+    await send_coin_daily(m, m.from_user.id, m.from_user.full_name)
+
+
+@router.message(Command("quests"))
+async def cmd_quests(m: Message) -> None:
+    await send_quests(m, m.from_user.id)
+
+
 @router.message(Command("collection"))
 async def cmd_collection(m: Message) -> None:
     await send_collection(m, m.from_user.id, m.from_user.full_name)
@@ -1144,6 +1182,29 @@ async def on_menu(cb: CallbackQuery) -> None:
         await msg.answer(TERMS_TEXT)
     elif action == "events":
         await send_event_info(msg, uid, name)
+    elif action == "bonus":
+        await send_coin_daily(msg, uid, name)
+    elif action == "quests":
+        await send_quests(msg, uid)
+    elif action == "home":
+        u = get_user(uid, name)
+        await msg.answer(
+            "🐾 <b>КОТОПРИДУРКИ</b>\n━━━━━━━━━━━━━━\n"
+            f"💰 Баланс: <b>{u['coins']}</b> · 🏅 Уровень: <b>{u['level']}</b>\n"
+            "Собирай котиков, выполняй задания и развивай коллекцию!",
+            reply_markup=main_menu(),
+        )
+
+
+@router.callback_query(F.data.startswith("quest:claim:"))
+async def on_quest_claim(cb: CallbackQuery) -> None:
+    quest_id = cb.data.rsplit(":", 1)[-1]
+    reward = claim_quest_reward(cb.from_user.id, quest_id)
+    if not reward:
+        await cb.answer("Задание ещё не выполнено или награда уже получена.", show_alert=True)
+        return
+    await cb.answer(f"+{reward} монет! 🎉")
+    await send_quests(cb.message, cb.from_user.id)
 
 
 # ============================================================
@@ -1152,6 +1213,32 @@ async def on_menu(cb: CallbackQuery) -> None:
 @router.callback_query(F.data.startswith("buy:"))
 async def on_buy(cb: CallbackQuery) -> None:
     key = cb.data.split(":", 1)[1]
+
+    if key.startswith("coins_") and key in COIN_PACKS:
+        pack = COIN_PACKS[key]
+        uid = cb.from_user.id
+        get_user(uid, cb.from_user.full_name)
+        with closing(db()) as conn, conn:
+            cur = conn.execute(
+                "UPDATE users SET coins = coins - ? WHERE user_id = ? AND coins >= ?",
+                (pack["cost"], uid, pack["cost"]),
+            )
+            if cur.rowcount != 1:
+                await cb.answer(f"Не хватает монет. Нужно {pack['cost']} 💰.", show_alert=True)
+                return
+            cats = [draw_card(pack["min"]) for _ in range(pack["count"])]
+            now = int(time.time())
+            conn.executemany(
+                "INSERT INTO cards (user_id, cat_id, obtained_at) VALUES (?, ?, ?)",
+                [(uid, cat.id, now) for cat in cats],
+            )
+        progress_quest(uid, "collection", len(cats))
+        add_xp(uid, 10)
+        await cb.answer("Пак куплен! 🐾")
+        await cb.message.answer(f"🎉 <b>{pack['title']} открыт!</b>\nПотрачено: {pack['cost']} 💰 · +10 XP")
+        for cat in cats:
+            await send_card(cb.message, cat)
+        return
 
     if key == "premium":
         title = "⭐ Котопридурки Premium"
@@ -1522,6 +1609,8 @@ async def main() -> None:
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать игру"),
         BotCommand(command="daily", description="Котик дня"),
+        BotCommand(command="bonus", description="Ежедневные монеты"),
+        BotCommand(command="quests", description="Ежедневные задания"),
         BotCommand(command="event", description="Сезонное событие"),
         BotCommand(command="collection", description="Моя коллекция"),
         BotCommand(command="duel", description="Дуэль с соперником"),
