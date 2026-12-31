@@ -839,10 +839,13 @@ async def cmd_start(m: Message, command: CommandObject) -> None:
         await send_daily(m, m.from_user.id, m.from_user.full_name)
         return
     u = get_user(m.from_user.id, m.from_user.full_name)
+    current_event = active_seasonal_event()
+    event_notice = f"\n\n🎉 Сейчас проходит: <b>{current_event['title']}</b>! Загляни в «Сезонные события» за подарком." if current_event else ""
     await m.answer(
         "🐾 <b>Добро пожаловать в Котопридурки!</b>\n\n"
         "Собирай котиков, сражайся в дуэлях и открывай паки.\n"
-        f"💰 Стартовый баланс: <b>{u['coins']}</b> монет.\n\n"
+        f"💰 Стартовый баланс: <b>{u['coins']}</b> монет."
+        + event_notice + "\n\n"
         + HELP_TEXT
         + "\n\n📄 Продолжая игру, ты принимаешь соглашение: /terms\n"
         "Выбери действие кнопкой ниже 👇",
@@ -1296,12 +1299,11 @@ def active_seasonal_event():
     """Global holiday schedule; activates automatically by UTC date."""
     today = datetime.now(timezone.utc).date()
     year = today.year
-    if today >= datetime(year, 12, 20, tzinfo=timezone.utc).date():
-        end = datetime(year + 1, 1, 7, tzinfo=timezone.utc).date()
-        if today <= end:
-            return {"id": f"newyear_{year}_{year + 1}", "title": "🎄 Новый год",
-                    "description": "Зимний праздник котиков, подарков и сюрпризов!",
-                    "coins": 300, "dates": "20 декабря — 7 января"}
+    if (today.month, today.day) >= (12, 20) or (today.month, today.day) <= (1, 7):
+        season_start_year = year if today.month == 12 else year - 1
+        return {"id": f"newyear_{season_start_year}_{season_start_year + 1}", "title": "🎄 Новый год",
+                "description": "Зимний праздник котиков, подарков и сюрпризов!",
+                "coins": 300, "dates": "20 декабря — 7 января"}
     if datetime(year, 10, 20, tzinfo=timezone.utc).date() <= today <= datetime(year, 11, 2, tzinfo=timezone.utc).date():
         return {"id": f"halloween_{year}", "title": "🎃 Хеллоуин",
                 "description": "Жутковатый сезон котиков, тыкв и хэллоуинских сюрпризов!",
