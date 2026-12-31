@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from collections import namedtuple
 from contextlib import closing
 
-from aiogram import Bot, Dispatcher, F, Router
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandObject, CommandStart
@@ -87,6 +87,44 @@ logging.basicConfig(
 )
 log = logging.getLogger("catcards")
 router = Router(name="catcards")
+
+# Keep only one replaceable navigation screen per chat. Rewards, invoices and
+# card drops are sent separately and are deliberately never auto-deleted here.
+SCREEN_MESSAGE_IDS: dict[int, int] = {}
+
+
+async def send_screen(msg: Message, text: str, reply_markup=None) -> Message:
+    chat_id = msg.chat.id
+    previous_id = SCREEN_MESSAGE_IDS.get(chat_id)
+    if previous_id:
+        try:
+            await msg.bot.delete_message(chat_id=chat_id, message_id=previous_id)
+        except Exception as exc:
+            log.debug("Previous screen %s was not deleted: %s", previous_id, exc)
+    sent = await msg.answer(text, reply_markup=reply_markup)
+    SCREEN_MESSAGE_IDS[chat_id] = sent.message_id
+    return sent
+
+
+class AutoDeleteCommandMiddleware(BaseMiddleware):
+    """Delete processed slash-commands after handlers finish (private chats only)."""
+    async def __call__(self, handler, event, data):
+        result = await handler(event, data)
+        if (
+            isinstance(event, Message)
+            and event.chat.type == "private"
+            and event.text
+            and event.text.lstrip().startswith("/")
+            and not event.successful_payment
+        ):
+            try:
+                await event.delete()
+            except Exception as exc:
+                log.debug("Could not remove processed command message: %s", exc)
+        return result
+
+
+router.message.outer_middleware(AutoDeleteCommandMiddleware())
 
 
 @router.my_chat_member()
@@ -743,7 +781,7 @@ def btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
             style = "success"
         elif data.startswith(("admin:delete", "admin:ban", "admin:remove")):
             style = "danger"
-        elif data == "menu:home":
+        else:
             style = "primary"
     return InlineKeyboardButton(text=text, callback_data=data, style=style)
 
@@ -801,7 +839,7 @@ async def send_profile(msg: Message, uid: int, name: str) -> None:
     level_xp = int(u["xp"])
     filled = min(10, level_xp // 10)
     progress = "🟦" * filled + "⬛" * (10 - filled)
-    await msg.answer(
+    await send_screen(msg,
         "👤 <b>ПРОФИЛЬ ИГРОКА</b>\n"
         f"Привет, <b>{html_escape(name)}</b>! 🐾\n\n"
         f"🏅 <b>Уровень {u['level']}</b>\n"
@@ -825,13 +863,13 @@ async def send_coin_daily(msg: Message, uid: int, name: str) -> None:
     user = get_user(uid, name)
     reward = COIN_DAILY_REWARD + (50 if is_premium(user) else 0)
     if claim_coin_daily(uid, name, now):
-        await msg.answer(
+        await send_screen(msg,
             f"💰 <b>Ежедневный бонус получен!</b>\n\nНа баланс начислено <b>+{reward} монет</b>.",
             reply_markup=back_keyboard(),
         )
     else:
         left = int(user.get("last_coin_daily", 0)) + COIN_DAILY_COOLDOWN - now
-        await msg.answer(f"⏳ Бонус уже забран. Следующий через <b>{fmt_time(left)}</b>.",
+        await send_screen(msg,f"⏳ Бонус уже забран. Следующий через <b>{fmt_time(left)}</b>.",
                          reply_markup=back_keyboard())
 
 
@@ -849,7 +887,7 @@ async def send_quests(msg: Message, uid: int) -> None:
             f"💰 Награда: <b>+{quest['reward']}</b> · {status}"
         )
     lines.append("\n<i>Выполняй задания обычной игрой — донат не требуется.</i>")
-    await msg.answer("\n\n".join(lines), reply_markup=quests_keyboard(uid))
+    await send_screen(msg,"\n\n".join(lines), reply_markup=quests_keyboard(uid))
 
 
 def claim_daily_card(uid: int, name: str, now: int, cat_id: int) -> bool:
@@ -896,7 +934,7 @@ async def send_daily(msg: Message, uid: int, name: str) -> None:
         u = get_user(uid, name)
         cooldown = PREMIUM_DAILY_COOLDOWN if is_premium(u) else DAILY_COOLDOWN
         left = u["last_daily"] + cooldown - now
-        await msg.answer(f"⏳ Следующий котик будет через <b>{fmt_time(left)}</b>.", reply_markup=back_keyboard())
+        await send_screen(msg,f"⏳ Следующий котик будет через <b>{fmt_time(left)}</b>.", reply_markup=back_keyboard())
         return
 
     progress_quest(uid, "daily_cat")
@@ -908,7 +946,7 @@ async def send_daily(msg: Message, uid: int, name: str) -> None:
 async def send_collection(msg: Message, uid: int, name: str) -> None:
     cards = user_cards(uid)
     if not cards:
-        await msg.answer("🃏 <b>Коллекция пока пуста</b>\n\nЗабери котика дня или выполни задание!",
+        await send_screen(msg,"🃏 <b>Коллекция пока пуста</b>\n\nЗабери котика дня или выполни задание!",
                          reply_markup=back_keyboard())
         return
     counts = {key: sum(1 for c in cards if c.rarity == key) for key in RARITIES}
@@ -926,19 +964,19 @@ async def send_collection(msg: Message, uid: int, name: str) -> None:
     )
     if len(cards) > 25:
         text += f"\n\n…и ещё {len(cards) - 25} карточек"
-    await msg.answer(text, reply_markup=back_keyboard())
+    await send_screen(msg,text, reply_markup=back_keyboard())
 
 
 async def send_duel(msg: Message, uid: int, name: str) -> None:
     mine = user_cards(uid)
     if not mine:
-        await msg.answer("⚔️ Для дуэли сначала получи котика дня.", reply_markup=back_keyboard())
+        await send_screen(msg,"⚔️ Для дуэли сначала получи котика дня.", reply_markup=back_keyboard())
         return
     u = get_user(uid, name)
     now = int(time.time())
     if int(u.get("last_duel", 0)) > now - DUEL_COOLDOWN:
         left = int(u["last_duel"]) + DUEL_COOLDOWN - now
-        await msg.answer(f"⏳ Следующая дуэль через <b>{fmt_time(left)}</b>.", reply_markup=back_keyboard())
+        await send_screen(msg,f"⏳ Следующая дуэль через <b>{fmt_time(left)}</b>.", reply_markup=back_keyboard())
         return
     with closing(db()) as conn, conn:
         cur = conn.execute(
@@ -946,7 +984,7 @@ async def send_duel(msg: Message, uid: int, name: str) -> None:
             (now, uid, now - DUEL_COOLDOWN),
         )
         if cur.rowcount != 1:
-            await msg.answer("⏳ Дуэль уже использована или ещё перезаряжается.", reply_markup=back_keyboard())
+            await send_screen(msg,"⏳ Дуэль уже использована или ещё перезаряжается.", reply_markup=back_keyboard())
             return
     me = random.choice(mine)
     enemy = draw_card()
@@ -964,7 +1002,7 @@ async def send_duel(msg: Message, uid: int, name: str) -> None:
         update_user(uid, coins=latest["coins"] + 5)
         level, xp = add_xp(uid, 10)
         result = "💥 <b>Поражение.</b> +5 💰 · +10 XP за участие"
-    await msg.answer(
+    await send_screen(msg,
         "⚔️ <b>ДУЭЛЬ С ДИКИМ КОТОМ</b>\n━━━━━━━━━━━━━━\n"
         f"Твой боец: {me.emoji} <b>{me.name}</b> · ⚔️{me.attack}\n"
         f"Соперник: {enemy.emoji} <b>{enemy.name}</b> · ⚔️{enemy.attack}\n\n"
@@ -987,11 +1025,11 @@ async def send_shop(msg: Message) -> None:
     for p in PACKS.values():
         lines.append(f"{p['title']} — <b>{p['stars']} ⭐</b>\n<i>{p['desc']}</i>")
     lines.append("\n⭐ Premium: ускоренное получение котиков и +50 монет к ежедневному бонусу.")
-    await msg.answer("\n".join(lines), reply_markup=shop_keyboard())
+    await send_screen(msg,"\n".join(lines), reply_markup=shop_keyboard())
 
 
 async def send_premium_info(msg: Message) -> None:
-    await msg.answer(
+    await send_screen(msg,
         "⭐ <b>Котопридурки Premium</b>\n\n"
         f"• Котик через каждые {PREMIUM_DAILY_COOLDOWN // 3600} ч вместо 24 ч\n"
         f"• Срок: {PREMIUM_DAYS} дней\n"
@@ -1008,14 +1046,14 @@ async def send_premium_info(msg: Message) -> None:
 async def send_top(msg: Message) -> None:
     players = top_players()
     if not players:
-        await msg.answer("🏆 Пока нет игроков.", reply_markup=back_keyboard())
+        await send_screen(msg,"🏆 Пока нет игроков.", reply_markup=back_keyboard())
         return
     medals = ["🥇", "🥈", "🥉"]
     lines = [
         f"{medals[i] if i < 3 else f'{i + 1}.'} {p['name']} — {p['wins']} побед"
         for i, p in enumerate(players)
     ]
-    await msg.answer("🏆 <b>Топ игроков</b>\n\n" + "\n".join(lines), reply_markup=back_keyboard())
+    await send_screen(msg,"🏆 <b>Топ игроков</b>\n\n" + "\n".join(lines), reply_markup=back_keyboard())
 
 
 HELP_TEXT = (
@@ -1062,7 +1100,7 @@ TERMS_TEXT = (
 
 @router.message(Command("terms"))
 async def cmd_terms(m: Message) -> None:
-    await m.answer(TERMS_TEXT, reply_markup=back_keyboard())
+    await send_screen(m,TERMS_TEXT, reply_markup=back_keyboard())
 
 
 @router.message(CommandStart())
@@ -1073,7 +1111,7 @@ async def cmd_start(m: Message, command: CommandObject) -> None:
     u = get_user(m.from_user.id, m.from_user.full_name)
     current_event = active_seasonal_event()
     event_notice = f"\n\n🎉 Сейчас проходит: <b>{current_event['title']}</b>! Загляни в «Сезонные события» за подарком." if current_event else ""
-    await m.answer(
+    await send_screen(m,
         "🐾 <b>КОТОПРИДУРКИ</b>\n"
         "<i>Твоя коллекция. Твои правила. Твои коты.</i>\n\n"
         "Собирай необычных котиков, прокачивай уровень, "
@@ -1127,7 +1165,7 @@ async def on_event_claim(cb: CallbackQuery) -> None:
 
 @router.message(Command("help"))
 async def cmd_help(m: Message) -> None:
-    await m.answer(HELP_TEXT, reply_markup=back_keyboard())
+    await send_screen(m,HELP_TEXT, reply_markup=back_keyboard())
 
 
 @router.message(Command("daily"))
@@ -1142,6 +1180,7 @@ async def cmd_daily(m: Message) -> None:
                     InlineKeyboardButton(
                         text="🎁 Получить бонус",
                         url=f"https://t.me/{me.username}?start=daily",
+                        style="primary",
                     )
                 ]]
             ),
@@ -1215,9 +1254,9 @@ async def on_menu(cb: CallbackQuery) -> None:
     elif action == "top":
         await send_top(msg)
     elif action == "help":
-        await msg.answer(HELP_TEXT, reply_markup=back_keyboard())
+        await send_screen(msg,HELP_TEXT, reply_markup=back_keyboard())
     elif action == "terms":
-        await msg.answer(TERMS_TEXT, reply_markup=back_keyboard())
+        await send_screen(msg,TERMS_TEXT, reply_markup=back_keyboard())
     elif action == "events":
         await send_event_info(msg, uid, name)
     elif action == "bonus":
@@ -1226,7 +1265,7 @@ async def on_menu(cb: CallbackQuery) -> None:
         await send_quests(msg, uid)
     elif action == "home":
         u = get_user(uid, name)
-        await msg.answer(
+        await send_screen(msg,
             "🐾 <b>КОТОПРИДУРКИ</b>\n━━━━━━━━━━━━━━\n"
             f"💰 Баланс: <b>{u['coins']}</b> · 🏅 Уровень: <b>{u['level']}</b>\n"
             "Собирай котиков, выполняй задания и развивай коллекцию!",
@@ -1621,7 +1660,7 @@ def has_claimed_event(uid: int, event_id: str) -> bool:
 async def send_event_info(msg: Message, uid: int, name: str) -> None:
     event = active_seasonal_event()
     if not event:
-        await msg.answer("🎉 <b>Сезонные события</b>\n\nСейчас между праздниками. "
+        await send_screen(msg,"🎉 <b>Сезонные события</b>\n\nСейчас между праздниками. "
                          "🎃 Хеллоуин включается 20 октября, 🎄 Новый год — 20 декабря.",
                          reply_markup=back_keyboard())
         return
@@ -1635,7 +1674,7 @@ async def send_event_info(msg: Message, uid: int, name: str) -> None:
     if not claimed:
         rows.append([btn("🎁 Забрать праздничную награду", "event:claim", "success")])
     rows.append([btn("🏠 Главное меню", "menu:home", "primary")])
-    await msg.answer(body, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await send_screen(msg,body, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
 
 async def main() -> None:
