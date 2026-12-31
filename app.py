@@ -63,6 +63,7 @@ async def register_telegram_webhook():
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать игру"),
         BotCommand(command="daily", description="Котик дня"),
+        BotCommand(command="event", description="Сезонное событие"),
         BotCommand(command="collection", description="Моя коллекция"),
         BotCommand(command="duel", description="Дуэль с соперником"),
         BotCommand(command="shop", description="Магазин паков"),
