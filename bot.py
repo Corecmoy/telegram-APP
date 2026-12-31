@@ -42,7 +42,6 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DB_PATH = os.getenv("DB_PATH", "catcards.db")
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 CURRENCY = "XTR"  # Telegram Stars
-MEDIA_IMAGE_URL = "https://cataas.com/cat?width=640&height=640&unique={cat_id}"
 MEDIA_MAX_BYTES = 2 * 1024 * 1024
 _media_preload_task = None
 
@@ -359,6 +358,37 @@ _MEME_RAW = """
 Королева Мурлыка|💎|legendary
 """
 
+# Реальные мемные коты. ID 2000+ не пересекаются со старыми коллекциями и кастомными котами.
+REAL_MEME_CATS = [
+    Cat(2000, "Longcat", "📏", "common", 10),
+    Cat(2001, "Hamilton the Hipster Cat", "🕶️", "rare", 19),
+    Cat(2002, "Lil Bub", "😺", "epic", 32),
+    Cat(2003, "Grumpy Cat (Tardar Sauce)", "😾", "legendary", 55),
+]
+
+MEME_IMAGE_SOURCES = {
+    2000: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8a/Longcat_%286435769739%29.jpg/960px-Longcat_%286435769739%29.jpg",
+        "credit": "Dwight Sipler", "license": "CC BY 2.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Longcat_(6435769739).jpg",
+    },
+    2001: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/42/Cat_wearing_sunglasses.jpg/960px-Cat_wearing_sunglasses.jpg",
+        "credit": "Smirkybec", "license": "CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Cat_wearing_sunglasses.jpg",
+    },
+    2002: {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/b/b8/Lil-Bub-2013_%28cropped%29.jpg",
+        "credit": "Joyful Noise Recordings", "license": "CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Lil-Bub-2013_(cropped).jpg",
+    },
+    2003: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/dc/Grumpy_Cat_%2814556024763%29_%28cropped%29.jpg/960px-Grumpy_Cat_%2814556024763%29_%28cropped%29.jpg",
+        "credit": "Gage Skidmore", "license": "CC BY-SA 2.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Grumpy_Cat_(14556024763)_(cropped).jpg",
+    },
+}
+
 ATTACK_RANGE = {
     "common": (5, 13),
     "rare": (14, 24),
@@ -378,14 +408,14 @@ def _build_meme_cats(start_id: int = 12) -> list[Cat]:
     return cats
 
 
-CATS = BASE_CATS + _build_meme_cats()
+CATS = BASE_CATS + _build_meme_cats() + REAL_MEME_CATS
 CAT_BY_ID = {c.id: c for c in CATS}
 
 
 def refresh_catalog() -> None:
     """Пересобирает каталог: базовые + мемные + добавленные админом (из БД)."""
     global CATS, CAT_BY_ID
-    CATS = BASE_CATS + _build_meme_cats() + load_custom_cats()
+    CATS = BASE_CATS + _build_meme_cats() + REAL_MEME_CATS + load_custom_cats()
     CAT_BY_ID = {c.id: c for c in CATS}
 
 
