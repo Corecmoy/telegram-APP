@@ -369,6 +369,9 @@ REAL_MEME_CATS = [
     Cat(2006, "Maru — кот-Будда", "🧘", "epic", 34),
     Cat(2007, "Maru — прогулка в Осаке", "🎌", "rare", 20),
     Cat(2008, "Lil Bub — космический портрет", "🌌", "legendary", 58),
+    Cat(2009, "Grumpy Cat — на сцене", "🎤", "rare", 22),
+    Cat(2010, "Grumpy Cat — крупный план", "🔎", "epic", 36),
+    Cat(2011, "Grumpy Cat — звезда VidCon", "⭐", "legendary", 60),
 ]
 
 MEME_IMAGE_SOURCES = {
@@ -416,6 +419,21 @@ MEME_IMAGE_SOURCES = {
         "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Lil-Bub-2013.jpg/960px-Lil-Bub-2013.jpg",
         "credit": "Joyful Noise Recordings", "license": "CC BY-SA 4.0",
         "source": "https://commons.wikimedia.org/wiki/File:Lil-Bub-2013.jpg",
+    },
+    2009: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1f/Grumpy_Cat_%2814534417224%29.jpg/960px-Grumpy_Cat_%2814534417224%29.jpg",
+        "credit": "Gage Skidmore", "license": "CC BY-SA 2.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Grumpy_Cat_(14534417224).jpg",
+    },
+    2010: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Grumpy_Cat_%2814512777426%29.jpg/960px-Grumpy_Cat_%2814512777426%29.jpg",
+        "credit": "Gage Skidmore", "license": "CC BY-SA 2.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Grumpy_Cat_(14512777426).jpg",
+    },
+    2011: {
+        "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ee/Grumpy_Cat_by_Gage_Skidmore.jpg/960px-Grumpy_Cat_by_Gage_Skidmore.jpg",
+        "credit": "Gage Skidmore", "license": "CC BY-SA 3.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Grumpy_Cat_by_Gage_Skidmore.jpg",
     },
 }
 
