@@ -372,6 +372,17 @@ REAL_MEME_CATS = [
     Cat(2009, "Grumpy Cat — на сцене", "🎤", "rare", 22),
     Cat(2010, "Grumpy Cat — крупный план", "🔎", "epic", 36),
     Cat(2011, "Grumpy Cat — звезда VidCon", "⭐", "legendary", 60),
+    # Big Floppa / Шлёпа — разные реальные фотографии одного каракала.
+    Cat(2012, "Шлёпа — домашний портрет", "🐆", "common", 13),
+    Cat(2013, "Шлёпа — важный взгляд", "👑", "rare", 22),
+    Cat(2014, "Шлёпа — крупный план", "🔍", "epic", 37),
+    Cat(2015, "Шлёпа — редкий кадр", "🌟", "legendary", 62),
+    Cat(2016, "Шлёпа и Джастин", "🤝", "epic", 39),
+    # Дополнительные фотографии настоящего Maru и его окружения.
+    Cat(2017, "Maru — Осака 2024", "🏯", "epic", 35),
+    Cat(2018, "Maru и Kogo", "🐾", "rare", 23),
+    # Komaru — отдельный кот, не путать с Maru.
+    Cat(2019, "Komaru — игровой момент", "🎾", "rare", 21),
 ]
 
 MEME_IMAGE_SOURCES = {
@@ -434,6 +445,46 @@ MEME_IMAGE_SOURCES = {
         "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/ee/Grumpy_Cat_by_Gage_Skidmore.jpg/960px-Grumpy_Cat_by_Gage_Skidmore.jpg",
         "credit": "Gage Skidmore", "license": "CC BY-SA 3.0",
         "source": "https://commons.wikimedia.org/wiki/File:Grumpy_Cat_by_Gage_Skidmore.jpg",
+    },
+    2012: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Big_Floppa_10.jpg?width=900",
+        "credit": "Prozhony", "license": "CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Big_Floppa_10.jpg",
+    },
+    2013: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Big_Floppa_12.jpg?width=900",
+        "credit": "Prozhony", "license": "CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Big_Floppa_12.jpg",
+    },
+    2014: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Big_Floppa_1790.jpg?width=900",
+        "credit": "Prozhony", "license": "CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Big_Floppa_1790.jpg",
+    },
+    2015: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Big_Floppa_1791.jpg?width=900",
+        "credit": "Prozhony", "license": "CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Big_Floppa_1791.jpg",
+    },
+    2016: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Justin_and_Gregory.jpg?width=900",
+        "credit": "Prozhony", "license": "CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Justin_and_Gregory.jpg",
+    },
+    2017: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Maru_the_Cat_in_Osaka.jpg?width=900",
+        "credit": "Immanuelle", "license": "CC BY 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Maru_the_Cat_in_Osaka.jpg",
+    },
+    2018: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Maru_and_Kogo_2.jpg?width=900",
+        "credit": "Immanuelle", "license": "CC BY 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Maru_and_Kogo_2.jpg",
+    },
+    2019: {
+        "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Komarucat.jpg?width=900",
+        "credit": "Dimonfox12", "license": "CC0 1.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Komarucat.jpg",
     },
 }
 
