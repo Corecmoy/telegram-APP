@@ -580,7 +580,14 @@ async def cache_card_image(cat_id: int, session=None) -> bytes | None:
             return await cache_card_image(cat_id, own_session)
 
     try:
-        async with session.get(source['url']) as response:
+        # Wikimedia blocks generic aiohttp clients with HTTP 403. Identify the bot
+        # and send a normal browser-like Accept header; keep downloads bounded.
+        headers = {
+            "User-Agent": "CatCardsBot/1.0 (Telegram collection bot; image attribution in each card)",
+            "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+            "Referer": "https://commons.wikimedia.org/",
+        }
+        async with session.get(source['url'], headers=headers, allow_redirects=True) as response:
             if response.status != 200 or not response.headers.get("Content-Type", "").startswith("image/"):
                 log.warning("Image source rejected card %s (HTTP %s)", cat_id, response.status)
                 return None
