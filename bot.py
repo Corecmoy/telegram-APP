@@ -71,11 +71,13 @@ SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@scuchnoo4en")
 SHORT_DESCRIPTION = "🐾 Карточные котики, дуэли и паки за ⭐ Telegram Stars"
 DESCRIPTION = (
     "🐾 Котопридурки — коллекционная игра с котиками!\n\n"
-    "🎁 /daily — бесплатный котик каждые 24 часа\n"
-    "⚔️ /duel — дуэли с котами соперников\n"
-    "🛒 /shop — паки с редкими котиками за Telegram Stars\n"
-    "⭐ /premium — меньше кулдаун и бонусы\n\n"
-    "Нажми /start, чтобы начать!"
+    "🎁 /daily — бесплатный котик\n"
+    "💰 /bonus — ежедневные монеты\n"
+    "📋 /quests — ежедневные задания\n"
+    "⚔️ /duel — дуэли, монеты и опыт\n"
+    "🛒 /shop — паки за монеты или Telegram Stars\n"
+    "⭐ /premium — ускорение и бонусы\n\n"
+    "Основная игра доступна без доната. Нажми /start!"
 )
 
 logging.basicConfig(
@@ -976,7 +978,7 @@ async def send_premium_info(msg: Message) -> None:
 async def send_top(msg: Message) -> None:
     players = top_players()
     if not players:
-        await msg.answer("🏆 Пока нет игроков.")
+        await msg.answer("🏆 Пока нет игроков.", reply_markup=back_keyboard())
         return
     medals = ["🥇", "🥈", "🥉"]
     lines = [
@@ -1079,12 +1081,14 @@ async def on_event_claim(cb: CallbackQuery) -> None:
         conn.execute("UPDATE users SET coins = coins + ? WHERE user_id = ?", (event["coins"], uid))
         conn.execute("INSERT INTO cards (user_id, cat_id, obtained_at) VALUES (?, ?, ?)", (uid, cat.id, now))
     await cb.answer("Награда получена! 🎉")
+    progress_quest(uid, "collection")
+    add_xp(uid, 10)
     await cb.message.answer(
         f"{event['title']} — <b>подарок получен!</b>\n\n"
         f"💰 +{event['coins']} монет\n"
         f"🃏 Бонусная карточка: <b>{cat.name}</b> ({RARITIES[cat.rarity]['name']})"
     )
-    await send_card(cb.message, cat)
+    await send_card(cb.message, cat, reply_markup=back_keyboard())
 
 
 @router.message(Command("help"))
