@@ -708,6 +708,12 @@ def run_maintenance() -> dict:
     cutoff = (datetime.now(timezone.utc).date() - timedelta(days=14)).isoformat()
     with closing(db()) as conn, conn:
         quest_cur = conn.execute("DELETE FROM quest_progress WHERE quest_date < ?", (cutoff,))
+        # Old Cataas cache is random and never matched the card. Clear only legacy IDs.
+        # Custom uploaded cards start at 1000; new licensed meme cards start at 2000.
+        conn.execute(
+            "UPDATE card_media SET image_data = ?, file_id = NULL WHERE cat_id < 1000",
+            (b"",),
+        )
         media_rows = conn.execute(
             "SELECT cat_id, LENGTH(image_data) AS size FROM card_media "
             "WHERE image_data IS NOT NULL AND LENGTH(image_data) > 0 "
@@ -886,7 +892,7 @@ def render_card(cat: Cat) -> str:
     stars = "★" * (RARITY_ORDER.index(cat.rarity) + 1)
     credit = MEME_IMAGE_SOURCES.get(cat.id)
     attribution = (
-        "\\n<a href=\"" + credit["source"] + "\">Фото: "
+        "\n<a href=\"" + credit["source"] + "\">Фото: "
         + credit["credit"] + " · " + credit["license"] + "</a>"
         if credit else ""
     )
