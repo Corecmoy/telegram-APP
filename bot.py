@@ -798,7 +798,7 @@ async def send_profile(msg: Message, uid: int, name: str) -> None:
         f"⭐ до {time.strftime('%d.%m.%Y', time.localtime(u['premium_until']))}"
         if is_premium(u) else "нет"
     )
-    level_xp = int(u["xp"]) % 100
+    level_xp = int(u["xp"])
     filled = min(10, level_xp // 10)
     progress = "🟦" * filled + "⬛" * (10 - filled)
     await msg.answer(
