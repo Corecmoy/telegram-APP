@@ -1801,35 +1801,55 @@ def delete_custom_cat(cat_id: int) -> bool:
 
 
 async def send_card(msg: Message, cat: Cat, header: str = "", reply_markup=None) -> None:
-    """Отправляет карточку с фото из кэша; при отсутствии пробует загрузить."""
+    """Sends cached media, otherwise lets Telegram fetch the licensed source URL."""
     text = header + render_card(cat)
     if cat.file_id:
         await msg.answer_photo(photo=cat.file_id, caption=text, reply_markup=reply_markup)
         return
-    if cat.id not in MEME_IMAGE_SOURCES:
-        # Legacy cards stay in inventories, but unrelated random photos are never attached.
+    source = MEME_IMAGE_SOURCES.get(cat.id)
+    if not source:
         await msg.answer(text, reply_markup=reply_markup)
         return
-    image_data = await cache_card_image(cat.id)
+
     with closing(db()) as conn:
-        media_row = conn.execute("SELECT file_id FROM card_media WHERE cat_id = ?", (cat.id,)).fetchone()
+        media_row = conn.execute(
+            "SELECT image_data, file_id FROM card_media WHERE cat_id = ?", (cat.id,)
+        ).fetchone()
+
     if media_row and media_row["file_id"]:
         await msg.answer_photo(photo=media_row["file_id"], caption=text, reply_markup=reply_markup)
         return
-    if image_data:
+
+    if media_row and media_row["image_data"]:
         sent = await msg.answer_photo(
-            photo=BufferedInputFile(image_data, filename=f"cat_{cat.id}.jpg"),
-            caption=text,
-            reply_markup=reply_markup,
+            photo=BufferedInputFile(bytes(media_row["image_data"]), filename=f"cat_{cat.id}.jpg"),
+            caption=text, reply_markup=reply_markup,
         )
+    else:
+        # Render's outbound requests to Wikimedia are rejected (403). Passing the
+        # original, attributed HTTPS URL to Telegram makes Telegram's media servers
+        # fetch it instead of the Render instance. Telegram file_id is then cached
+        # permanently in the database, so later drops do not depend on Wikimedia.
         try:
-            file_id = sent.photo[-1].file_id
-            with closing(db()) as conn, conn:
-                conn.execute("UPDATE card_media SET file_id = ? WHERE cat_id = ?", (file_id, cat.id))
+            sent = await msg.answer_photo(
+                photo=source["url"], caption=text, reply_markup=reply_markup
+            )
         except Exception as exc:
-            log.warning("Could not save Telegram file_id for card %s: %s", cat.id, exc)
-        return
-    await msg.answer(text, reply_markup=reply_markup)
+            log.warning("Telegram could not fetch source image for card %s: %s", cat.id, exc)
+            await msg.answer(text + "\\n\\n<i>Фото временно недоступно; карточка сохранена.</i>",
+                             reply_markup=reply_markup)
+            return
+
+    try:
+        file_id = sent.photo[-1].file_id
+        with closing(db()) as conn, conn:
+            conn.execute(
+                "INSERT INTO card_media (cat_id, image_data, file_id, downloaded_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (cat_id) DO UPDATE SET file_id = EXCLUDED.file_id, downloaded_at = EXCLUDED.downloaded_at",
+                (cat.id, b"", file_id, int(time.time())),
+            )
+    except Exception as exc:
+        log.warning("Could not persist Telegram file_id for card %s: %s", cat.id, exc)
 
 
 # ============================================================
