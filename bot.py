@@ -1,5 +1,5 @@
 """
-🐾 CatCards — карточный Telegram-бот с котиками
+🐾 Котопридурки — коллекционный Telegram-бот с котиками
 Стек: Python 3.10+, aiogram 3.x, SQLite, оплата Telegram Stars (XTR)
 
 Запуск:
@@ -51,7 +51,7 @@ SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@your_support")
 
 SHORT_DESCRIPTION = "🐾 Карточные котики, дуэли и паки за ⭐ Telegram Stars"
 DESCRIPTION = (
-    "🐾 CatCards — коллекционная игра с котиками!\n\n"
+    "🐾 Котопридурки — коллекционная игра с котиками!\n\n"
     "🎁 /daily — бесплатный котик каждые 24 часа\n"
     "⚔️ /duel — дуэли с котами соперников\n"
     "🛒 /shop — паки с редкими котиками за Telegram Stars\n"
@@ -673,7 +673,7 @@ async def send_shop(msg: Message) -> None:
 
 async def send_premium_info(msg: Message) -> None:
     await msg.answer(
-        "⭐ <b>CatCards Premium</b>\n\n"
+        "⭐ <b>Котопридурки Premium</b>\n\n"
         f"• Котик через каждые {PREMIUM_DAILY_COOLDOWN // 3600} ч вместо 24 ч\n"
         f"• Срок: {PREMIUM_DAYS} дней\n"
         f"• Стоимость: <b>{PREMIUM_STARS} ⭐</b>",
@@ -697,7 +697,7 @@ async def send_top(msg: Message) -> None:
 
 
 HELP_TEXT = (
-    "📜 <b>Команды CatCards</b>\n\n"
+    "📜 <b>Команды Котопридурки</b>\n\n"
     "🎁 /daily — котик дня\n"
     "🃏 /collection — твоя коллекция\n"
     "⚔️ /duel — дуэль с соперником\n"
@@ -714,7 +714,7 @@ HELP_TEXT = (
 #  КОМАНДЫ
 # ============================================================
 TERMS_TEXT = (
-    "📄 <b>Пользовательское соглашение CatCards</b>\n"
+    "📄 <b>Пользовательское соглашение Котопридурки</b>\n"
     "Дата вступления в силу: 24.12.2026\n\n"
     "<b>1. Общие положения</b>\n"
     "Используя бота, ты соглашаешься с этими условиями. Если не согласен, прекрати пользоваться ботом.\n\n"
@@ -748,7 +748,7 @@ async def cmd_start(m: Message, command: CommandObject) -> None:
         return
     u = get_user(m.from_user.id, m.from_user.full_name)
     await m.answer(
-        "🐾 <b>Добро пожаловать в CatCards!</b>\n\n"
+        "🐾 <b>Добро пожаловать в Котопридурки!</b>\n\n"
         "Собирай котиков, сражайся в дуэлях и открывай паки.\n"
         f"💰 Стартовый баланс: <b>{u['coins']}</b> монет.\n\n"
         + HELP_TEXT
@@ -851,7 +851,7 @@ async def on_buy(cb: CallbackQuery) -> None:
     key = cb.data.split(":", 1)[1]
 
     if key == "premium":
-        title = "⭐ CatCards Premium"
+        title = "⭐ Котопридурки Premium"
         desc = f"Premium на {PREMIUM_DAYS} дней: котик каждые {PREMIUM_DAILY_COOLDOWN // 3600} ч"
         stars = PREMIUM_STARS
         payload = f"premium:{cb.from_user.id}"
@@ -1171,7 +1171,7 @@ async def main() -> None:
     await bot.set_my_short_description(short_description=SHORT_DESCRIPTION)
     await bot.set_my_description(description=DESCRIPTION)
 
-    log.info("CatCards запущен 🐾")
+    log.info("Котопридурки запущен 🐾")
     await dp.start_polling(bot)
 
 
