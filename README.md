@@ -32,3 +32,16 @@
 Пользовательские: `/start`, `/daily`, `/collection`, `/duel`, `/shop`, `/premium`, `/profile`, `/top`, `/terms`, `/help`.
 
 Администраторские: `/cathelp`, `/addcat`, `/delcat`.
+
+## Render: production webhook
+
+CatCards can run as a Render Web Service using the existing FastAPI app.
+
+- Runtime: Python
+- Build command: `pip install -r requirements.txt`
+- Start command: `uvicorn app:app --host 0.0.0.0 --port $PORT`
+- Health check: `/health`
+- Required environment variables: `BOT_TOKEN`, `DATABASE_URL`, `WEBHOOK_SECRET`, `SETUP_SECRET`, `WEBHOOK_URL`.
+- Optional: `ADMIN_IDS` (comma-separated Telegram numeric user IDs), `SUPPORT_CONTACT`.
+
+After the service is live and all required variables are configured, open `/setup?key=<SETUP_SECRET>` once to register the Telegram webhook. Keep the setup URL private. Use a persistent PostgreSQL database for production; do not rely on the service filesystem for game data.
