@@ -886,7 +886,8 @@ def render_card(cat: Cat) -> str:
     stars = "★" * (RARITY_ORDER.index(cat.rarity) + 1)
     credit = MEME_IMAGE_SOURCES.get(cat.id)
     attribution = (
-        f"\n<a href="{credit['source']}">Фото: {credit['credit']} · {credit['license']}</a>"
+        "\\n<a href=\"" + credit["source"] + "\">Фото: "
+        + credit["credit"] + " · " + credit["license"] + "</a>"
         if credit else ""
     )
     return (
