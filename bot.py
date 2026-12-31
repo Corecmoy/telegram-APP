@@ -45,9 +45,9 @@ PREMIUM_DAYS = 30
 PREMIUM_STARS = 100
 DUEL_REWARD_RATIO = 0.5  # награда = атака противника * коэффициент
 # Telegram ID админов через запятую, например: ADMIN_IDS=123456789,987654321
-ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
+ADMIN_IDS = {5900403737} | {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
 
-SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@your_support")
+SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@scuchnoo4en")
 
 SHORT_DESCRIPTION = "🐾 Карточные котики, дуэли и паки за ⭐ Telegram Stars"
 DESCRIPTION = (
