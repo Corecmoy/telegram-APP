@@ -734,21 +734,23 @@ def fmt_time(seconds: int) -> str:
 #  КЛАВИАТУРЫ
 # ============================================================
 def btn(text: str, data: str, style: str | None = None) -> InlineKeyboardButton:
-    """Инлайн-кнопка. style оставлен для совместимости вызовов."""
-    return InlineKeyboardButton(text=text, callback_data=data)
+    """Цветная inline-кнопка Telegram Bot API 9.4+."""
+    return InlineKeyboardButton(text=text, callback_data=data, style=style)
+
+
+def back_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[btn("🏠 Главное меню", "menu:home", "primary")]])
 
 
 def main_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [btn("🎁 Котик дня", "menu:daily", "success"), btn("🃏 Коллекция", "menu:collection")],
-            [btn("⚔️ Дуэль", "menu:duel", "danger"), btn("🛒 Магазин", "menu:shop", "primary")],
-            [btn("⭐ Premium", "menu:premium", "primary"), btn("👤 Профиль", "menu:profile")],
-            [btn("🏆 Топ игроков", "menu:top"), btn("📜 Все команды", "menu:help")],
-            [btn("🎉 Сезонные события", "menu:events")],
-            [btn("📄 Соглашение", "menu:terms")],
-        ]
-    )
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [btn("🎁 Котик дня", "menu:daily", "success"), btn("💰 Ежедневный бонус", "menu:bonus", "success")],
+        [btn("🃏 Коллекция", "menu:collection", "primary"), btn("⚔️ Дуэль", "menu:duel", "danger")],
+        [btn("📋 Задания", "menu:quests", "success"), btn("🛒 Магазин", "menu:shop", "primary")],
+        [btn("👤 Профиль", "menu:profile"), btn("🏆 Рейтинг", "menu:top")],
+        [btn("⭐ Premium", "menu:premium", "primary"), btn("🎉 События", "menu:events")],
+        [btn("📜 Помощь", "menu:help"), btn("📄 Правила", "menu:terms")],
+    ])
 
 
 def shop_keyboard() -> InlineKeyboardMarkup:
@@ -756,7 +758,22 @@ def shop_keyboard() -> InlineKeyboardMarkup:
         [btn(f"{p['title']} — {p['stars']} ⭐", f"buy:{key}", "success")]
         for key, p in PACKS.items()
     ]
-    rows.append([btn(f"⭐ Premium — {PREMIUM_STARS} ⭐", "buy:premium", "success")])
+    rows.extend([
+        [btn(f"🐾 Стартовый пак — {COIN_PACKS['coins_basic']['cost']} 💰", "buy:coins_basic", "primary")],
+        [btn(f"💎 Редкий пак — {COIN_PACKS['coins_rare']['cost']} 💰", "buy:coins_rare", "primary")],
+        [btn(f"⭐ Premium — {PREMIUM_STARS} ⭐", "buy:premium", "success")],
+        [btn("🏠 Главное меню", "menu:home", "primary")],
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def quests_keyboard(uid: int) -> InlineKeyboardMarkup:
+    rows = []
+    for key, quest in QUESTS.items():
+        progress, claimed = get_quest_progress(uid, key)
+        if progress >= quest["target"] and not claimed:
+            rows.append([btn(f"🎁 Забрать: {quest['title']} (+{quest['reward']} 💰)", f"quest:claim:{key}", "success")])
+    rows.append([btn("🏠 Главное меню", "menu:home", "primary")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -772,12 +789,40 @@ async def send_profile(msg: Message, uid: int, name: str) -> None:
         if is_premium(u) else "нет"
     )
     await msg.answer(
-        f"👤 <b>{name}</b>\n\n"
-        f"💰 Монеты: <b>{u['coins']}</b>\n"
-        f"🃏 Карт: <b>{len(cards)}</b> · ⚔️ Сила: <b>{power}</b>\n"
-        f"🏆 Побед в дуэлях: <b>{u['wins']}</b>\n"
-        f"⭐ Premium: {premium}"
+        f"👤 <b>{name}</b>\n━━━━━━━━━━━━━━\n"
+        f"🏅 Уровень: <b>{u['level']}</b> · Опыт: <b>{u['xp']}/{u['level'] * 100}</b> XP\n"
+        f"💰 Баланс: <b>{u['coins']}</b> монет\n"
+        f"🃏 Карточек: <b>{len(cards)}</b> · ⚔️ Сила коллекции: <b>{power}</b>\n"
+        f"🏆 Побед в дуэлях: <b>{u['wins']}</b>\n⭐ Premium: {premium}",
+        reply_markup=back_keyboard(),
     )
+
+
+async def send_coin_daily(msg: Message, uid: int, name: str) -> None:
+    now = int(time.time())
+    user = get_user(uid, name)
+    reward = COIN_DAILY_REWARD + (50 if is_premium(user) else 0)
+    if claim_coin_daily(uid, name, now):
+        await msg.answer(
+            f"💰 <b>Ежедневный бонус получен!</b>\n\nНа баланс начислено <b>+{reward} монет</b>.",
+            reply_markup=back_keyboard(),
+        )
+    else:
+        left = int(user.get("last_coin_daily", 0)) + COIN_DAILY_COOLDOWN - now
+        await msg.answer(f"⏳ Бонус уже забран. Следующий через <b>{fmt_time(left)}</b>.",
+                         reply_markup=back_keyboard())
+
+
+async def send_quests(msg: Message, uid: int) -> None:
+    lines = ["📋 <b>ЕЖЕДНЕВНЫЕ ЗАДАНИЯ</b>", "Обновляются каждый день по UTC. Награда — монеты и опыт.\n"]
+    for key, quest in QUESTS.items():
+        progress, claimed = get_quest_progress(uid, key)
+        status = "✅ Получено" if claimed else ("🎁 Можно забрать" if progress >= quest["target"] else "🔄 В процессе")
+        lines.append(
+            f"{quest['emoji']} <b>{quest['title']}</b>\n"
+            f"Прогресс: <b>{progress}/{quest['target']}</b> · +{quest['reward']} 💰 · {status}"
+        )
+    await msg.answer("\n\n".join(lines), reply_markup=quests_keyboard(uid))
 
 
 def claim_daily_card(uid: int, name: str, now: int, cat_id: int) -> bool:
@@ -824,30 +869,35 @@ async def send_daily(msg: Message, uid: int, name: str) -> None:
         u = get_user(uid, name)
         cooldown = PREMIUM_DAILY_COOLDOWN if is_premium(u) else DAILY_COOLDOWN
         left = u["last_daily"] + cooldown - now
-        await msg.answer(f"⏳ Следующий котик будет через <b>{fmt_time(left)}</b>.")
+        await msg.answer(f"⏳ Следующий котик будет через <b>{fmt_time(left)}</b>.", reply_markup=back_keyboard())
         return
 
-    await send_card(msg, cat, "🎁 <b>Твой котик!</b>\n\n")
+    progress_quest(uid, "daily_cat")
+    progress_quest(uid, "collection")
+    level, xp = add_xp(uid, 15)
+    await send_card(msg, cat, f"🎁 <b>Твой котик!</b>\n✨ +15 XP · Уровень {level}\n\n")
 
 
 async def send_collection(msg: Message, uid: int, name: str) -> None:
     cards = user_cards(uid)
     if not cards:
-        await msg.answer("🃏 Коллекция пуста. Забери первого котика: /daily")
+        await msg.answer("🃏 <b>Коллекция пока пуста</b>\n\nЗабери котика дня или выполни задание!",
+                         reply_markup=back_keyboard())
         return
-
+    counts = {key: sum(1 for c in cards if c.rarity == key) for key in RARITIES}
     lines = [
-        f"{c.emoji} {c.name} — {RARITIES[c.rarity]['emoji']} ⚔️{c.attack}"
-        for c in cards[:20]
+        f"{c.emoji} <b>{c.name}</b> — {RARITIES[c.rarity]['emoji']} {RARITIES[c.rarity]['name']} · ⚔️{c.attack}"
+        for c in cards[:25]
     ]
     text = (
-        f"🃏 <b>Коллекция</b>\n"
-        f"Карт: {len(cards)} · Общая сила: {sum(c.attack for c in cards)}\n\n"
-        + "\n".join(lines)
+        f"🃏 <b>ТВОЯ КОЛЛЕКЦИЯ</b>\n━━━━━━━━━━━━━━\n"
+        f"Карточек: <b>{len(cards)}</b> · Сила: <b>{sum(c.attack for c in cards)}</b>\n"
+        + " · ".join(f"{RARITIES[k]['emoji']} {counts[k]}" for k in RARITIES)
+        + "\n\n" + "\n".join(lines)
     )
-    if len(cards) > 20:
-        text += f"\n\n…и ещё {len(cards) - 20}"
-    await msg.answer(text)
+    if len(cards) > 25:
+        text += f"\n\n…и ещё {len(cards) - 25} карточек"
+    await msg.answer(text, reply_markup=back_keyboard())
 
 
 async def send_duel(msg: Message, uid: int, name: str) -> None:
