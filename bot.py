@@ -14,6 +14,7 @@ import random
 import re
 import sqlite3
 import time
+from datetime import datetime, timezone
 from collections import namedtuple
 from contextlib import closing
 
@@ -473,6 +474,14 @@ def init_db():
                     created_at BIGINT NOT NULL
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS event_claims (
+                    user_id BIGINT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    claimed_at BIGINT NOT NULL,
+                    PRIMARY KEY (user_id, event_id)
+                )
+            """)
         return
 
     with closing(db()) as conn, conn:
@@ -510,6 +519,12 @@ def init_db():
                 total_amount INTEGER NOT NULL,
                 currency TEXT NOT NULL,
                 created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS event_claims (
+                user_id INTEGER NOT NULL,
+                event_id TEXT NOT NULL,
+                claimed_at INTEGER NOT NULL,
+                PRIMARY KEY (user_id, event_id)
             );
             """
         )
@@ -608,6 +623,7 @@ def main_menu() -> InlineKeyboardMarkup:
             [btn("⚔️ Дуэль", "menu:duel", "danger"), btn("🛒 Магазин", "menu:shop", "primary")],
             [btn("⭐ Premium", "menu:premium", "primary"), btn("👤 Профиль", "menu:profile")],
             [btn("🏆 Топ игроков", "menu:top"), btn("📜 Все команды", "menu:help")],
+            [btn("🎉 Сезонные события", "menu:events")],
             [btn("📄 Соглашение", "menu:terms")],
         ]
     )
@@ -834,6 +850,40 @@ async def cmd_start(m: Message, command: CommandObject) -> None:
     )
 
 
+@router.message(Command("event"))
+async def cmd_event(m: Message) -> None:
+    await send_event_info(m, m.from_user.id, m.from_user.full_name)
+
+
+@router.callback_query(F.data == "event:claim")
+async def on_event_claim(cb: CallbackQuery) -> None:
+    event = active_seasonal_event()
+    if not event:
+        await cb.answer("Сейчас сезонных событий нет.", show_alert=True)
+        return
+    uid, name = cb.from_user.id, cb.from_user.full_name
+    get_user(uid, name)
+    cat = draw_card("rare")
+    now = int(time.time())
+    with closing(db()) as conn, conn:
+        cur = conn.execute(
+            "INSERT INTO event_claims (user_id, event_id, claimed_at) VALUES (?, ?, ?) ON CONFLICT (user_id, event_id) DO NOTHING",
+            (uid, event["id"], now),
+        )
+        if cur.rowcount != 1:
+            await cb.answer("Ты уже забрал награду этого события! 🎁", show_alert=True)
+            return
+        conn.execute("UPDATE users SET coins = coins + ? WHERE user_id = ?", (event["coins"], uid))
+        conn.execute("INSERT INTO cards (user_id, cat_id, obtained_at) VALUES (?, ?, ?)", (uid, cat.id, now))
+    await cb.answer("Награда получена! 🎉")
+    await cb.message.answer(
+        f"{event['title']} — <b>подарок получен!</b>\n\n"
+        f"💰 +{event['coins']} монет\n"
+        f"🃏 Бонусная карточка: <b>{cat.name}</b> ({RARITIES[cat.rarity]['name']})"
+    )
+    await send_card(cb.message, cat)
+
+
 @router.message(Command("help"))
 async def cmd_help(m: Message) -> None:
     await m.answer(HELP_TEXT)
@@ -917,6 +967,8 @@ async def on_menu(cb: CallbackQuery) -> None:
         await msg.answer(HELP_TEXT)
     elif action == "terms":
         await msg.answer(TERMS_TEXT)
+    elif action == "events":
+        await send_event_info(msg, uid, name)
 
 
 # ============================================================
@@ -1240,6 +1292,47 @@ async def cmd_delcat(m: Message, command: CommandObject) -> None:
     await m.answer("🗑 Котик удалён." if ok else "Котик с таким id не найден.")
 
 
+def active_seasonal_event():
+    """Global holiday schedule; activates automatically by UTC date."""
+    today = datetime.now(timezone.utc).date()
+    year = today.year
+    if today >= datetime(year, 12, 20, tzinfo=timezone.utc).date():
+        end = datetime(year + 1, 1, 7, tzinfo=timezone.utc).date()
+        if today <= end:
+            return {"id": f"newyear_{year}_{year + 1}", "title": "🎄 Новый год",
+                    "description": "Зимний праздник котиков, подарков и сюрпризов!",
+                    "coins": 300, "dates": "20 декабря — 7 января"}
+    if datetime(year, 10, 20, tzinfo=timezone.utc).date() <= today <= datetime(year, 11, 2, tzinfo=timezone.utc).date():
+        return {"id": f"halloween_{year}", "title": "🎃 Хеллоуин",
+                "description": "Жутковатый сезон котиков, тыкв и хэллоуинских сюрпризов!",
+                "coins": 250, "dates": "20 октября — 2 ноября"}
+    return None
+
+
+def has_claimed_event(uid: int, event_id: str) -> bool:
+    with closing(db()) as conn:
+        row = conn.execute("SELECT 1 FROM event_claims WHERE user_id = ? AND event_id = ?", (uid, event_id)).fetchone()
+    return row is not None
+
+
+async def send_event_info(msg: Message, uid: int, name: str) -> None:
+    event = active_seasonal_event()
+    if not event:
+        await msg.answer("🎉 <b>Сезонные события</b>\n\nСейчас между праздниками. "
+                         "🎃 Хеллоуин включается 20 октября, 🎄 Новый год — 20 декабря.")
+        return
+    get_user(uid, name)
+    claimed = has_claimed_event(uid, event["id"])
+    body = (f"{event['title']} <b>— сезонное событие!</b>\n\n{event['description']}\n"
+            f"📅 Период: {event['dates']}\n\n"
+            f"🎁 Награда: <b>{event['coins']} монет</b> + карточка редкости не ниже редкой.\n\n"
+            + ("✅ Награда уже получена." if claimed else "Нажми кнопку ниже, чтобы забрать подарок!"))
+    keyboard = None if claimed else InlineKeyboardMarkup(
+        inline_keyboard=[[btn("🎁 Забрать праздничную награду", "event:claim", "success")]]
+    )
+    await msg.answer(body, reply_markup=keyboard)
+
+
 async def main() -> None:
     if not BOT_TOKEN:
         raise SystemExit("❌ Укажи токен: export BOT_TOKEN=...")
@@ -1255,6 +1348,7 @@ async def main() -> None:
     await bot.set_my_commands([
         BotCommand(command="start", description="Начать игру"),
         BotCommand(command="daily", description="Котик дня"),
+        BotCommand(command="event", description="Сезонное событие"),
         BotCommand(command="collection", description="Моя коллекция"),
         BotCommand(command="duel", description="Дуэль с соперником"),
         BotCommand(command="shop", description="Магазин паков"),
@@ -1267,6 +1361,8 @@ async def main() -> None:
     await bot.set_my_short_description(short_description=SHORT_DESCRIPTION)
     await bot.set_my_description(description=DESCRIPTION)
 
+    event = active_seasonal_event()
+    log.info("Seasonal event active: %s", event["id"] if event else "none")
     log.info("Котопридурки запущен 🐾")
     await dp.start_polling(bot)
 
